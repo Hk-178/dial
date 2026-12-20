@@ -53,7 +53,7 @@ class CallsViewModel(context: Context) {
     fun refresh() {
         scope.launch {
             state = state.copy(loading = state.entries.isEmpty())
-            val loaded = repository.query(limit = pageSize, offset = 0)
+            val loaded = runCatching { repository.query(limit = pageSize, offset = 0) }.getOrDefault(emptyList())
             state = state.copy(
                 loading = false,
                 entries = loaded,

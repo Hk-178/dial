@@ -31,9 +31,10 @@ fun RootShell() {
     val compactProgress = remember { mutableStateOf(0f) }
 
     GlasmioBackdropHost(
+        sampledColor = Color.Black,
         modifier = Modifier.fillMaxSize(),
-        sampledContent = {
-            Box(Modifier.fillMaxSize().background(Color.Black)) {
+        overlayContent = {
+            Box(Modifier.fillMaxSize()) {
                 Crossfade(
                     targetState = tab,
                     animationSpec = tween(durationMillis = 220),
@@ -44,10 +45,6 @@ fun RootShell() {
                         DialTab.Contacts -> ContactsScreen()
                     }
                 }
-            }
-        },
-        overlayContent = {
-            Box(Modifier.fillMaxSize()) {
                 GlassDock(
                     selected = tab,
                     onSelected = { tab = it },

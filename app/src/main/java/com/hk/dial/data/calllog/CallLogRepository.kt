@@ -6,6 +6,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
+import android.database.Cursor
 import com.hk.dial.util.normalizePhoneNumber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -24,8 +25,14 @@ class CallLogRepository(private val context: Context) {
                 trySend(Unit)
             }
         }
-        resolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
-        awaitClose { resolver.unregisterContentObserver(observer) }
+        runCatching {
+            resolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
+        }.onFailure {
+            trySend(Unit)
+            close()
+            return@callbackFlow
+        }
+        awaitClose { runCatching { resolver.unregisterContentObserver(observer) } }
     }.onStart { emit(Unit) }.conflate()
 
     suspend fun query(limit: Int, offset: Int): List<CallLogEntry> = withContext(Dispatchers.IO) {
@@ -55,32 +62,32 @@ class CallLogRepository(private val context: Context) {
                 null,
                 "${CallLog.Calls.DATE} DESC",
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(CallLog.Calls._ID)
-                val numberCol = cursor.getColumnIndexOrThrow(CallLog.Calls.NUMBER)
-                val nameCol = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_NAME)
-                val photoCol = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_PHOTO_URI)
-                val typeCol = cursor.getColumnIndexOrThrow(CallLog.Calls.TYPE)
-                val dateCol = cursor.getColumnIndexOrThrow(CallLog.Calls.DATE)
-                val durationCol = cursor.getColumnIndexOrThrow(CallLog.Calls.DURATION)
-                val locationCol = cursor.getColumnIndexOrThrow(CallLog.Calls.GEOCODED_LOCATION)
-                val presentationCol = cursor.getColumnIndexOrThrow(CallLog.Calls.NUMBER_PRESENTATION)
-                val readCol = cursor.getColumnIndexOrThrow(CallLog.Calls.IS_READ)
-                val featuresCol = cursor.getColumnIndexOrThrow(CallLog.Calls.FEATURES)
+                val idCol = cursor.getColumnIndex(CallLog.Calls._ID)
+                val numberCol = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                val nameCol = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
+                val photoCol = cursor.getColumnIndex(CallLog.Calls.CACHED_PHOTO_URI)
+                val typeCol = cursor.getColumnIndex(CallLog.Calls.TYPE)
+                val dateCol = cursor.getColumnIndex(CallLog.Calls.DATE)
+                val durationCol = cursor.getColumnIndex(CallLog.Calls.DURATION)
+                val locationCol = cursor.getColumnIndex(CallLog.Calls.GEOCODED_LOCATION)
+                val presentationCol = cursor.getColumnIndex(CallLog.Calls.NUMBER_PRESENTATION)
+                val readCol = cursor.getColumnIndex(CallLog.Calls.IS_READ)
+                val featuresCol = cursor.getColumnIndex(CallLog.Calls.FEATURES)
                 while (cursor.moveToNext()) {
-                    val number = cursor.getString(numberCol).orEmpty()
+                    val number = cursor.getStringOrNull(numberCol).orEmpty()
                     entries += CallLogEntry(
-                        id = cursor.getLong(idCol),
+                        id = cursor.getLongOrDefault(idCol, 0L),
                         number = number,
                         normalizedNumber = normalizePhoneNumber(number),
-                        name = cursor.getString(nameCol)?.takeIf { it.isNotBlank() },
-                        photoUri = cursor.getString(photoCol)?.takeIf { it.isNotBlank() },
-                        type = cursor.getInt(typeCol),
-                        date = cursor.getLong(dateCol),
-                        duration = cursor.getLong(durationCol),
-                        geocodedLocation = cursor.getString(locationCol)?.takeIf { it.isNotBlank() },
-                        presentation = cursor.getInt(presentationCol),
-                        isRead = cursor.getInt(readCol) == 1,
-                        features = cursor.getInt(featuresCol),
+                        name = cursor.getStringOrNull(nameCol)?.takeIf { it.isNotBlank() },
+                        photoUri = cursor.getStringOrNull(photoCol)?.takeIf { it.isNotBlank() },
+                        type = cursor.getIntOrDefault(typeCol, CallLog.Calls.INCOMING_TYPE),
+                        date = cursor.getLongOrDefault(dateCol, 0L),
+                        duration = cursor.getLongOrDefault(durationCol, 0L),
+                        geocodedLocation = cursor.getStringOrNull(locationCol)?.takeIf { it.isNotBlank() },
+                        presentation = cursor.getIntOrDefault(presentationCol, CallLog.Calls.PRESENTATION_ALLOWED),
+                        isRead = cursor.getIntOrDefault(readCol, 1) == 1,
+                        features = cursor.getIntOrDefault(featuresCol, 0),
                     )
                 }
             }
@@ -100,6 +107,15 @@ class CallLogRepository(private val context: Context) {
         }.getOrDefault(0)
     }
 }
+
+private fun Cursor.getStringOrNull(index: Int): String? =
+    if (index >= 0 && !isNull(index)) getString(index) else null
+
+private fun Cursor.getIntOrDefault(index: Int, default: Int): Int =
+    if (index >= 0 && !isNull(index)) getInt(index) else default
+
+private fun Cursor.getLongOrDefault(index: Int, default: Long): Long =
+    if (index >= 0 && !isNull(index)) getLong(index) else default
 
 fun groupCalls(entries: List<CallLogEntry>): List<CallGroup> {
     if (entries.isEmpty()) return emptyList()
