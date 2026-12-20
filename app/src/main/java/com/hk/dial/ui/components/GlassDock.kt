@@ -38,6 +38,7 @@ fun GlassDock(
     onFabClick: () -> Unit,
     compactProgress: State<Float>,
     modifier: Modifier = Modifier,
+    fabVisible: Boolean = true,
 ) {
     val items = remember {
         DialTab.entries.map { GlasmioTabItem(it, it.label, it.symbol) }
@@ -64,11 +65,13 @@ fun GlassDock(
             )
         }
         Spacer(Modifier.width(10.dp))
-        DialFab(
-            symbol = fabSymbol,
-            description = fabDescription,
-            onClick = onFabClick,
-        )
+        androidx.compose.animation.AnimatedVisibility(visible = fabVisible) {
+            DialFab(
+                symbol = fabSymbol,
+                description = fabDescription,
+                onClick = onFabClick,
+            )
+        }
         Spacer(Modifier.weight(1f))
     }
 }

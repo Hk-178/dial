@@ -256,6 +256,7 @@ private fun SearchField(
 private fun placeCall(context: android.content.Context, number: String) {
     val clean = number.trim()
     if (clean.isBlank()) return
+    LastDialed.number = clean
     val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(clean)}"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }
