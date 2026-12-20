@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,7 +32,6 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
-import androidx.compose.foundation.shape.CircleShape
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -44,23 +45,14 @@ fun CallRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
+    val context = LocalContext.current
     val title = group.name ?: displayNumber(group.number)
     val titleColor = if (group.isMissed) DialCoral else colors.content
-    val subtitleParts = buildList {
-        add(
-            when {
-                group.isMissed -> "missed"
-                group.isOutgoing -> "outgoing"
-                else -> "incoming"
-            }
-        )
-        group.geocodedLocation?.let { add(it) }
-    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(68.dp)
             .background(if (selected) colors.container else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(start = 16.dp, end = 10.dp),
@@ -92,33 +84,39 @@ fun CallRow(
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DirectionIcon(group = group)
-                Spacer(Modifier.width(4.dp))
-                if (group.isHd) {
-                    SmallBadge("HD")
-                    Spacer(Modifier.width(4.dp))
+                val hasBadges = group.isHd || group.isWifi
+                val region = group.geocodedLocation
+                if (hasBadges) {
+                    Spacer(Modifier.width(6.dp))
+                    if (group.isHd) {
+                        SmallBadge("HD")
+                    }
+                    if (group.isWifi) {
+                        if (group.isHd) Spacer(Modifier.width(4.dp))
+                        SmallBadge("Wi-Fi")
+                    }
                 }
-                if (group.isWifi) {
-                    SmallBadge("Wi-Fi")
-                    Spacer(Modifier.width(4.dp))
+                if (!region.isNullOrBlank()) {
+                    Spacer(Modifier.width(if (hasBadges) 6.dp else 6.dp))
+                    Text(
+                        text = region,
+                        style = IosTypography.subheadline,
+                        color = colors.secondaryContent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Text(
-                    text = subtitleParts.joinToString(" · "),
-                    style = IosTypography.subheadline,
-                    color = colors.secondaryContent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = formatCallDate(group.date),
+            text = formatCallDate(context, group.date),
             style = IosTypography.footnote,
             color = colors.secondaryContent,
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         GlasmioIconButton(onClick = onInfoClick, size = 32.dp) {
-            SfIcon("info.circle", contentDescription = "Call details", size = 18.dp, tint = colors.secondaryContent)
+            SfIcon("info.circle", contentDescription = "Call details", size = 20.dp, tint = colors.secondaryContent)
         }
     }
 }

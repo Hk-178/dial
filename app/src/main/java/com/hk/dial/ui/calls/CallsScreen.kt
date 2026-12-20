@@ -1,8 +1,12 @@
 package com.hk.dial.ui.calls
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,12 +14,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,25 +39,38 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hk.dial.data.contacts.Contact
+import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.theme.DialCoral
+import com.hk.dial.theme.DialGreen
+import com.hk.dial.ui.components.ContactAvatar
+import com.hk.dial.ui.keypad.T9Match
+import com.hk.dial.util.normalizePhoneNumber
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
+import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
+import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableView
+import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
-import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
-import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableView
-import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
+import java.util.Locale
 
 /** Space reserved for the floating dock so list content can scroll behind it. */
 val DockClearance: Dp
@@ -58,7 +78,13 @@ val DockClearance: Dp
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 @Composable
-fun CallsScreen() {
+fun CallsScreen(
+    dialNumber: String = "",
+    dialMatches: List<T9Match> = emptyList(),
+    onDialPick: (T9Match) -> Unit = {},
+    onDialInfo: (T9Match) -> Unit = {},
+    onNoMatchAction: (String) -> Unit = {},
+) {
     val context = LocalContext.current
     val viewModel = remember { CallsViewModel(context) }
     DisposableEffect(viewModel) { onDispose { viewModel.clear() } }
@@ -79,185 +105,423 @@ fun CallsScreen() {
 
     var menuOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var searchPageOpen by rememberSaveable { mutableStateOf(false) }
 
-    Box {
-        GlasmioPinnedListPage(
-            title = if (state.selectionMode) "${state.selectedIds.size} selected" else "Calls",
-            bottomPadding = DockClearance,
-            showScrollBar = false,
-            listState = listState,
-            actions = {
-                if (state.selectionMode) {
-                    GlasmioIconButton(onClick = { showDeleteConfirm = true }, enabled = state.selectedIds.isNotEmpty()) {
-                        SfIcon("trash", contentDescription = "Delete", size = 18.dp, tint = DialCoral)
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    GlasmioIconButton(onClick = { viewModel.clearSelection() }) {
-                        SfIcon("xmark", contentDescription = "Cancel selection", size = 16.dp, tint = LocalGlassColors.current.content)
-                    }
-                } else {
-                    GlasmioSegmentedControl(
-                        items = listOf(false to "All", true to "Missed"),
-                        selected = state.missedOnly,
-                        onSelected = { viewModel.setMissedOnly(it) },
-                        modifier = Modifier.width(150.dp),
-                        height = 34.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    GlasmioIconButton(onClick = {
-                        if (state.searchOpen) viewModel.closeSearch() else viewModel.openSearch()
-                    }) {
-                        SfIcon("magnifyingglass", contentDescription = "Search calls", size = 18.dp)
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    GlasmioMenu(
-                        expanded = menuOpen,
-                        onExpandedChange = { menuOpen = it },
-                        itemCount = 3,
-                        anchor = { open ->
-                            GlasmioIconButton(onClick = open) {
-                                SfIcon("ellipsis", contentDescription = "More options", size = 18.dp)
+    Crossfade(
+        targetState = when {
+            searchPageOpen -> "search"
+            dialNumber.isNotEmpty() -> "dial"
+            else -> "list"
+        },
+        animationSpec = tween(200),
+        label = "callsMode",
+    ) { mode ->
+        when (mode) {
+            "search" -> CallSearchPage(
+                onBack = { searchPageOpen = false },
+                onContactClick = { number ->
+                    searchPageOpen = false
+                    placeCall(context, number)
+                },
+            )
+            "dial" -> DialResultsPage(
+                number = dialNumber,
+                matches = dialMatches,
+                onPick = onDialPick,
+                onInfo = onDialInfo,
+                onNoMatchAction = onNoMatchAction,
+            )
+            else -> Box {
+                GlasmioPinnedListPage(
+                    title = if (state.selectionMode) "${state.selectedIds.size} selected" else "Calls",
+                    bottomPadding = DockClearance,
+                    showScrollBar = false,
+                    listState = listState,
+                    actions = {
+                        if (state.selectionMode) {
+                            GlasmioIconButton(onClick = { showDeleteConfirm = true }, enabled = state.selectedIds.isNotEmpty()) {
+                                SfIcon("trash", contentDescription = "Delete", size = 18.dp, tint = DialCoral)
                             }
-                        },
-                    ) { _, close ->
-                        GlasmioMenuItem("Select", { close(); if (groups.isNotEmpty()) viewModel.enterSelection(groups.first()) }, systemName = "checkmark.circle")
-                        GlasmioMenuItem("Block & filter", { close() }, systemName = "hand.raised")
-                        GlasmioMenuItem("Settings", { close() }, systemName = "gearshape")
-                    }
-                }
-            },
-        ) {
-            if (state.searchOpen) {
-                item(key = "search") {
-                    SearchField(
-                        value = state.query,
-                        onValueChange = viewModel::setQuery,
-                        onClear = viewModel::closeSearch,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp),
-                    )
-                }
-            }
-
-            when {
-                groups.isEmpty() && !state.loading -> {
-                    item(key = "empty") {
-                        GlasmioContentUnavailableView(
-                            GlasmioContentUnavailableConfiguration.empty(
-                                text = if (state.missedOnly) "No missed calls" else "No calls yet",
-                                secondaryText = if (state.query.isNotBlank()) "Try a different name or number."
-                                else "Your call history will appear here.",
-                                systemName = "phone",
-                            ),
-                        )
-                    }
-                }
-                else -> {
-                    itemsIndexed(groups, key = { _, item -> item.key }) { index, group ->
-                        Column {
-                            CallRow(
-                                group = group,
-                                selected = group.key in state.selectedIds,
-                                selectionMode = state.selectionMode,
-                                onClick = {
-                                    if (state.selectionMode) viewModel.toggleSelection(group)
-                                    else placeCall(context, group.number)
-                                },
-                                onLongClick = {
-                                    if (!state.selectionMode) viewModel.enterSelection(group)
-                                    else viewModel.toggleSelection(group)
-                                },
-                                onInfoClick = {
-                                    // Contact detail is M5; open the dialer sheet context later.
-                                    // For now, place the call details nowhere destructive.
-                                },
+                            Spacer(Modifier.width(6.dp))
+                            GlasmioIconButton(onClick = { viewModel.clearSelection() }) {
+                                SfIcon("xmark", contentDescription = "Cancel selection", size = 16.dp, tint = LocalGlassColors.current.content)
+                            }
+                        } else {
+                            GlasmioSegmentedControl(
+                                items = listOf(false to "All", true to "Missed"),
+                                selected = state.missedOnly,
+                                onSelected = { viewModel.setMissedOnly(it) },
+                                modifier = Modifier.width(150.dp),
+                                height = 34.dp,
                             )
-                            if (index < groups.lastIndex) {
-                                Row(Modifier.fillMaxWidth()) {
-                                    Spacer(Modifier.width(72.dp))
-                                    Box(
-                                        Modifier
-                                            .weight(1f)
-                                            .height(0.5.dp)
-                                            .background(LocalGlassColors.current.separator)
+                            Spacer(Modifier.width(8.dp))
+                            GlasmioIconButton(onClick = { searchPageOpen = true }) {
+                                SfIcon("magnifyingglass", contentDescription = "Search contacts", size = 18.dp)
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            GlasmioMenu(
+                                expanded = menuOpen,
+                                onExpandedChange = { menuOpen = it },
+                                itemCount = 3,
+                                anchor = { open ->
+                                    GlasmioIconButton(onClick = open) {
+                                        SfIcon("ellipsis", contentDescription = "More options", size = 18.dp)
+                                    }
+                                },
+                            ) { _, close ->
+                                GlasmioMenuItem("Select", { close(); if (groups.isNotEmpty()) viewModel.enterSelection(groups.first()) }, systemName = "checkmark.circle")
+                                GlasmioMenuItem("Block & filter", { close() }, systemName = "hand.raised")
+                                GlasmioMenuItem("Settings", { close() }, systemName = "gearshape")
+                            }
+                        }
+                    },
+                ) {
+                    when {
+                        groups.isEmpty() && !state.loading -> {
+                            item(key = "empty") {
+                                GlasmioContentUnavailableView(
+                                    GlasmioContentUnavailableConfiguration.empty(
+                                        text = if (state.missedOnly) "No missed calls" else "No calls yet",
+                                        secondaryText = "Your call history will appear here.",
+                                        systemName = "phone",
+                                    ),
+                                )
+                            }
+                        }
+                        else -> {
+                            itemsIndexed(groups, key = { _, item -> item.key }) { index, group ->
+                                Column {
+                                    CallRow(
+                                        group = group,
+                                        selected = group.key in state.selectedIds,
+                                        selectionMode = state.selectionMode,
+                                        onClick = {
+                                            if (state.selectionMode) viewModel.toggleSelection(group)
+                                            else placeCall(context, group.number)
+                                        },
+                                        onLongClick = {
+                                            if (!state.selectionMode) viewModel.enterSelection(group)
+                                            else viewModel.toggleSelection(group)
+                                        },
+                                        onInfoClick = { /* Contact detail is M5 */ },
                                     )
+                                    if (index < groups.lastIndex) {
+                                        Row(Modifier.fillMaxWidth()) {
+                                            Spacer(Modifier.width(72.dp))
+                                            Box(
+                                                Modifier
+                                                    .weight(1f)
+                                                    .height(0.5.dp)
+                                                    .background(LocalGlassColors.current.separator)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                GlasmioAlertDialog(
+                    visible = showDeleteConfirm,
+                    title = "Delete selected calls?",
+                    onDismissRequest = { showDeleteConfirm = false },
+                    buttons = listOf(
+                        GlasmioAlertButtonSpec(
+                            "Cancel",
+                            onClick = { showDeleteConfirm = false },
+                            role = GlasmioAlertButtonRole.Cancel,
+                        ),
+                        GlasmioAlertButtonSpec(
+                            "Delete",
+                            onClick = {
+                                showDeleteConfirm = false
+                                viewModel.deleteSelected()
+                            },
+                            role = GlasmioAlertButtonRole.Destructive,
+                        ),
+                    ),
+                )
             }
         }
-
-        GlasmioAlertDialog(
-            visible = showDeleteConfirm,
-            title = "Delete selected calls?",
-            onDismissRequest = { showDeleteConfirm = false },
-            buttons = listOf(
-                GlasmioAlertButtonSpec(
-                    "Cancel",
-                    onClick = { showDeleteConfirm = false },
-                    role = GlasmioAlertButtonRole.Cancel,
-                ),
-                GlasmioAlertButtonSpec(
-                    "Delete",
-                    onClick = {
-                        showDeleteConfirm = false
-                        viewModel.deleteSelected()
-                    },
-                    role = GlasmioAlertButtonRole.Destructive,
-                ),
-            ),
-        )
     }
 }
 
 @Composable
-private fun SearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun DialResultsPage(
+    number: String,
+    matches: List<T9Match>,
+    onPick: (T9Match) -> Unit,
+    onInfo: (T9Match) -> Unit,
+    onNoMatchAction: (String) -> Unit,
 ) {
     val colors = LocalGlassColors.current
-    Row(
-        modifier = modifier
-            .height(44.dp)
-            .background(colors.elevatedBackground, RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val formatted = remember(number) { formatDialNumber(number) }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 72.dp, bottom = DockClearance + 16.dp),
     ) {
-        SfIcon("magnifyingglass", contentDescription = null, size = 16.dp, tint = colors.secondaryContent)
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) {
-                Text("Search name or number", style = IosTypography.body, color = colors.tertiaryContent)
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = IosTypography.body.copy(color = colors.content),
-                cursorBrush = SolidColor(colors.accent),
-                modifier = Modifier.fillMaxWidth(),
+        item(key = "typedNumber") {
+            Text(
+                text = formatted,
+                style = IosTypography.largeTitle.copy(fontSize = 40.sp, fontWeight = FontWeight.Light),
+                color = colors.content,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 18.dp),
+                maxLines = 2,
             )
         }
-        if (value.isNotEmpty()) {
-            GlasmioIconButton(onClick = { onValueChange("") }, size = 28.dp) {
-                SfIcon("xmark.circle.fill", contentDescription = "Clear", size = 16.dp, tint = colors.secondaryContent)
+
+        if (matches.isNotEmpty()) {
+            items(matches, key = { it.contact.id.toString() + "|" + it.number }) { match ->
+                DialMatchRow(match = match, onClick = { onPick(match) }, onInfo = { onInfo(match) })
             }
         } else {
-            Spacer(Modifier.width(4.dp))
+            item(key = "video") {
+                NoMatchActionRow(icon = "video", label = "Video", onClick = { onNoMatchAction("video") })
+                Spacer(Modifier.height(10.dp))
+            }
+            item(key = "new") {
+                NoMatchActionRow(icon = "person.badge.plus", label = "New contact", onClick = { onNoMatchAction("new") })
+                Spacer(Modifier.height(10.dp))
+            }
+            item(key = "add") {
+                NoMatchActionRow(icon = "person.crop.circle.badge.plus", label = "Add to existing contact", onClick = { onNoMatchAction("add") })
+            }
         }
     }
 }
 
-private fun placeCall(context: android.content.Context, number: String) {
+@Composable
+private fun DialMatchRow(
+    match: T9Match,
+    onClick: () -> Unit,
+    onInfo: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ContactAvatar(name = match.contact.name, number = match.number, photoUri = match.contact.photoUri, size = 44.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = match.contact.name,
+                style = IosTypography.body,
+                color = colors.content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = match.number,
+                style = IosTypography.subheadline,
+                color = colors.secondaryContent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "",
+            style = IosTypography.footnote,
+            color = colors.secondaryContent,
+            maxLines = 1,
+        )
+        GlasmioIconButton(onClick = onInfo, size = 32.dp) {
+            SfIcon("info.circle", contentDescription = "Contact details", size = 20.dp, tint = colors.secondaryContent)
+        }
+    }
+}
+
+@Composable
+private fun NoMatchActionRow(
+    icon: String,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .background(colors.elevatedBackground, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SfIcon(icon, contentDescription = null, size = 20.dp, tint = colors.content)
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = IosTypography.body, color = colors.content, modifier = Modifier.weight(1f))
+        SfIcon("chevron.right", contentDescription = null, size = 14.dp, tint = colors.secondaryContent)
+    }
+}
+
+@Composable
+private fun CallSearchPage(
+    onBack: () -> Unit,
+    onContactClick: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalGlassColors.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        contacts = runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
+        loaded = true
+    }
+
+    val filtered = remember(query, contacts) {
+        val q = query.trim()
+        if (q.isEmpty()) emptyList()
+        else contacts.filter { contact ->
+            contact.name.contains(q, ignoreCase = true) ||
+                contact.numbers.any { it.contains(q) || normalizePhoneNumber(it).contains(normalizePhoneNumber(q)) }
+        }.take(100)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            .padding(top = 14.dp),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .background(colors.elevatedBackground, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SfIcon("magnifyingglass", contentDescription = null, size = 16.dp, tint = colors.secondaryContent)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text("Search contacts", style = IosTypography.body, color = colors.tertiaryContent)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = IosTypography.body.copy(color = colors.content),
+                        cursorBrush = SolidColor(DialGreen),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    GlasmioIconButton(onClick = { query = "" }, size = 28.dp) {
+                        SfIcon("xmark.circle.fill", contentDescription = "Clear", size = 16.dp, tint = colors.secondaryContent)
+                    }
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "Cancel",
+                style = IosTypography.body,
+                color = colors.content,
+                modifier = Modifier.clickable(onClick = onBack),
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "${contacts.size} contacts",
+            style = IosTypography.subheadline,
+            color = colors.secondaryContent,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+
+        when {
+            !loaded -> {}
+            query.isNotBlank() && filtered.isEmpty() -> {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SfIcon("magnifyingglass", contentDescription = null, size = 72.dp, tint = colors.secondaryContent.copy(alpha = 0.45f))
+                        Spacer(Modifier.height(14.dp))
+                        Text("No results", style = IosTypography.title3, color = colors.secondaryContent)
+                    }
+                }
+            }
+            query.isNotBlank() -> {
+                LazyColumn(modifier = Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = DockClearance)) {
+                    items(filtered, key = { it.id }) { contact ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(60.dp)
+                                .clickable { onContactClick(contact.numbers.firstOrNull().orEmpty()) }
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ContactAvatar(name = contact.name, number = contact.numbers.firstOrNull().orEmpty(), photoUri = contact.photoUri, size = 44.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = highlightMatch(contact.name, query),
+                                style = IosTypography.body,
+                                color = colors.content,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            else -> {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+private fun highlightMatch(name: String, query: String) = buildAnnotatedString {
+    append(name)
+    val q = query.trim()
+    if (q.isEmpty()) return@buildAnnotatedString
+    val lower = name.lowercase(Locale.getDefault())
+    val needle = q.lowercase(Locale.getDefault())
+    var start = lower.indexOf(needle)
+    while (start >= 0) {
+        addStyle(SpanStyle(color = DialGreen, fontWeight = FontWeight.SemiBold), start, (start + needle.length).coerceAtMost(name.length))
+        start = lower.indexOf(needle, start + needle.length)
+    }
+}
+
+private fun formatDialNumber(raw: String): String {
+    val country = Locale.getDefault().country.ifBlank { "US" }
+    val formatted = runCatching {
+        android.telephony.PhoneNumberUtils.formatNumber(raw, country)
+    }.getOrNull()
+    return formatted?.takeIf { it.isNotBlank() } ?: raw
+}
+
+private fun placeCall(context: Context, number: String) {
     val clean = number.trim()
     if (clean.isBlank()) return
     LastDialed.number = clean
     val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(clean)}"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
+    val started = runCatching { context.startActivity(intent) }.isSuccess
+    if (!started) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(clean)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
 }
