@@ -5,11 +5,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
-import androidx.core.app.NotificationCompat
 import com.hk.dial.MainActivity
 import com.hk.dial.R
 
@@ -52,20 +53,33 @@ object IncomingCallNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val caller = Person.Builder()
+            .setKey(number)
+            .setName(name?.takeIf { it.isNotBlank() } ?: "Incoming call")
+            .setIcon(Icon.createWithResource(context, R.drawable.ic_launcher_foreground))
+            .setImportant(true)
+            .build()
+
+        val style = Notification.CallStyle.forIncomingCall(
+            caller,
+            actionIntent(ACTION_DECLINE),
+            actionIntent(ACTION_ANSWER),
+        )
+            .setAnswerButtonColorHint(android.graphics.Color.GREEN)
+            .setDeclineButtonColorHint(android.graphics.Color.RED)
+
+        val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(name?.takeIf { it.isNotBlank() } ?: "Incoming call")
+            .setContentTitle(caller.name)
             .setContentText(number)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setStyle(style)
+            .setPriority(Notification.PRIORITY_MAX)
+            .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open)
             .setFullScreenIntent(open, true)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", actionIntent(ACTION_DECLINE))
-            .addAction(android.R.drawable.ic_menu_call, "Answer", actionIntent(ACTION_ANSWER))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(number))
             .build()
         runCatching { manager.notify(NOTIFICATION_ID, notification) }
     }

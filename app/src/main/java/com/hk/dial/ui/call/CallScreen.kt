@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -53,6 +54,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +96,7 @@ import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -156,6 +159,25 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var layerSize by remember { mutableStateOf(IntSize.Zero) }
     var showRolePrompt by remember { mutableStateOf(false) }
+    var answering by remember { mutableStateOf(false) }
+    val answerProgress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    fun startAnswer() {
+        if (answering) return
+        answering = true
+        scope.launch {
+            answerProgress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 300f))
+            CallRegistry.answer(call.call)
+        }
+    }
+
+    LaunchedEffect(ringing) {
+        if (!ringing && answering) {
+            answering = false
+            answerProgress.snapTo(0f)
+        }
+    }
 
     val roleManager = remember { context.getSystemService(RoleManager::class.java) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
@@ -363,77 +385,77 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 },
                 onCall = { if (entered.isNotBlank()) addNumber(entered) else closeKeypad() },
                 onOpenContacts = { showContactPicker = true },
+                onEndCall = {
+                    stopRecording()
+                    CallRegistry.end(call.call)
+                    onDismiss()
+                },
                 onClose = ::closeKeypad,
             )
         }
 
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 18.dp),
-        ) {
-            Spacer(Modifier.height(16.dp))
-            if (ringing) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 48.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PulsingCallButton("phone.down.fill", "Decline", EndCallRed) {
-                        CallRegistry.decline(call.call)
-                        onDismiss()
-                    }
-                    PulsingCallButton("phone.fill", "Answer", AnswerGreen) {
-                        CallRegistry.answer(call.call)
-                    }
-                }
-                Spacer(Modifier.height(72.dp))
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    CallControl("mic.slash.fill", "Mute", active = muted) { CallRegistry.mute(!muted) }
-                    CallControl("circle.grid.3x3.fill", "Keypad", active = keypadOpen) {
-                        if (keypadOpen) closeKeypad() else openKeypad(addCall = false)
-                    }
-                    CallControl("speaker.wave.2.fill", "Speaker", active = speaker) {
-                        CallRegistry.setSpeaker(!speaker)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    val other = CallRegistry.calls.firstOrNull { it.call !== call.call && it.state != Call.STATE_DISCONNECTED }
-                    if (other != null) {
-                        CallControl("arrow.triangle.merge", "Merge") { CallRegistry.merge(call.call, other.call) }
-                    } else {
-                        CallControl("person.badge.plus", "Add call", active = addCallOpen || showContactPicker) {
-                            if (showContactPicker || addCallOpen) closeKeypad() else showContactPicker = true
-                        }
-                    }
-                    CallControl("pause.fill", "Hold", active = held) { CallRegistry.toggleHold(call.call) }
-                    CallControl("record.circle", "Record", active = recording) {
-                        if (recording) {
-                            stopRecording()
-                        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            startRecording()
-                        } else {
-                            recordPermission.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(22.dp))
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    PulsingCallButton(
-                        symbol = "phone.down.fill",
-                        label = "End call",
-                        color = EndCallRed,
-                        size = 76.dp,
-                        onClick = {
-                            stopRecording()
-                            CallRegistry.end(call.call)
+        if (!keypadOpen) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 18.dp),
+            ) {
+                Spacer(Modifier.height(16.dp))
+                if (ringing || answering) {
+                    IncomingCallButtons(
+                        progress = answerProgress.value,
+                        onDecline = {
+                            CallRegistry.decline(call.call)
                             onDismiss()
                         },
+                        onAnswer = ::startAnswer,
                     )
+                    Spacer(Modifier.height(72.dp))
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        CallControl("mic.slash.fill", "Mute", active = muted) { CallRegistry.mute(!muted) }
+                        CallControl("circle.grid.3x3.fill", "Keypad", active = false) { openKeypad(addCall = false) }
+                        CallControl("speaker.wave.2.fill", "Speaker", active = speaker) {
+                            CallRegistry.setSpeaker(!speaker)
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        val other = CallRegistry.calls.firstOrNull { it.call !== call.call && it.state != Call.STATE_DISCONNECTED }
+                        if (other != null) {
+                            CallControl("arrow.triangle.merge", "Merge") { CallRegistry.merge(call.call, other.call) }
+                        } else {
+                            CallControl("person.badge.plus", "Add call", active = showContactPicker) {
+                                showContactPicker = true
+                            }
+                        }
+                        CallControl("pause.fill", "Hold", active = held) { CallRegistry.toggleHold(call.call) }
+                        CallControl("record.circle", "Record", active = recording) {
+                            if (recording) {
+                                stopRecording()
+                            } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                startRecording()
+                            } else {
+                                recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        RoundCallButton(
+                            symbol = "phone.down.fill",
+                            label = "End call",
+                            color = EndCallRed,
+                            size = 76.dp,
+                            onClick = {
+                                stopRecording()
+                                CallRegistry.end(call.call)
+                                onDismiss()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -512,6 +534,7 @@ private fun DtmfPad(
     onPaste: () -> Unit,
     onCall: () -> Unit,
     onOpenContacts: () -> Unit,
+    onEndCall: () -> Unit,
     onClose: () -> Unit,
 ) {
     val colors = LocalGlassColors.current
@@ -552,22 +575,23 @@ private fun DtmfPad(
             )
         }
         Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            listOf("Copy", "Cut", "Paste").forEach { action ->
-                DialText(
-                    action,
-                    style = IosTypography.footnote,
-                    color = DialGreen,
-                    modifier = Modifier
-                        .clickable {
-                            when (action) {
-                                "Copy" -> onCopy()
-                                "Cut" -> onCut()
-                                else -> onPaste()
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+        ) {
+            listOf(
+                Triple("doc.on.doc", "Copy", onCopy),
+                Triple("scissors", "Cut", onCut),
+                Triple("doc.on.clipboard", "Paste", onPaste),
+            ).forEach { (symbol, label, action) ->
+                GlassSurface(
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    emphasis = GlassEmphasis.Regular,
+                    onClick = action,
+                ) {
+                    SfIcon(symbol, contentDescription = label, size = 20.dp, tint = colors.content)
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -586,17 +610,30 @@ private fun DtmfPad(
             }
             Spacer(Modifier.height(6.dp))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.size(54.dp))
-            GlassSurface(modifier = Modifier.size(54.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onBackspace) {
-                SfIcon("delete.left", contentDescription = "Backspace", size = 24.dp, tint = colors.content)
-            }
-            if (addCallMode) {
-                GlassSurface(modifier = Modifier.size(64.dp), shape = CircleShape, emphasis = GlassEmphasis.Prominent, onClick = onCall) {
-                    SfIcon("phone.fill", contentDescription = "Call", size = 28.dp, tint = Color.White)
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.CenterStart)) {
+                GlassSurface(modifier = Modifier.size(54.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onBackspace) {
+                    SfIcon("delete.left", contentDescription = "Backspace", size = 24.dp, tint = colors.content)
                 }
-            } else {
-                Spacer(Modifier.size(54.dp))
+            }
+            RoundCallButton(
+                symbol = "phone.down.fill",
+                label = "End call",
+                color = EndCallRed,
+                size = 76.dp,
+                onClick = onEndCall,
+            )
+            if (addCallMode) {
+                Box(Modifier.align(Alignment.CenterEnd)) {
+                    GlassSurface(
+                        modifier = Modifier.size(64.dp),
+                        shape = CircleShape,
+                        emphasis = GlassEmphasis.Prominent,
+                        onClick = onCall,
+                    ) {
+                        SfIcon("phone.fill", contentDescription = "Call", size = 28.dp, tint = Color.White)
+                    }
+                }
             }
         }
     }
@@ -664,25 +701,71 @@ private fun AddCallContactPicker(onClose: () -> Unit, onPick: (String) -> Unit) 
 }
 
 @Composable
-private fun PulsingCallButton(
+private fun IncomingCallButtons(
+    progress: Float,
+    onDecline: () -> Unit,
+    onAnswer: () -> Unit,
+) {
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            runCatching { pulse.animateTo(1.06f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
+            runCatching { pulse.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 240f)) }
+            delay(1050)
+        }
+    }
+    val spread = 60.dp
+    val drop = 72.dp
+    Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(76.dp)
+                .graphicsLayer {
+                    translationX = progress * spread.toPx()
+                    translationY = progress * drop.toPx()
+                    val s = pulse.value + progress * 0.08f
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(CircleShape)
+                .background(EndCallRed)
+                .clickable(onClick = onDecline),
+            contentAlignment = Alignment.Center,
+        ) {
+            SfIcon("phone.down.fill", contentDescription = "Decline", size = 32.dp, tint = Color.White)
+        }
+        Box(
+            Modifier
+                .size(76.dp)
+                .graphicsLayer {
+                    translationX = -progress * spread.toPx()
+                    translationY = progress * drop.toPx()
+                    val s = (pulse.value + progress * 0.08f) * (1f - progress * 0.35f)
+                    scaleX = s
+                    scaleY = s
+                    alpha = 1f - progress
+                }
+                .clip(CircleShape)
+                .background(AnswerGreen)
+                .clickable(enabled = progress < 0.4f, onClick = onAnswer),
+            contentAlignment = Alignment.Center,
+        ) {
+            SfIcon("phone.fill", contentDescription = "Answer", size = 32.dp, tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun RoundCallButton(
     symbol: String,
     label: String,
     color: Color,
     size: androidx.compose.ui.unit.Dp = 76.dp,
     onClick: () -> Unit,
 ) {
-    val scale = remember { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            runCatching { scale.animateTo(1.08f, spring(dampingRatio = 0.45f, stiffness = 320f)) }
-            runCatching { scale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 260f)) }
-            delay(950)
-        }
-    }
     Box(
         Modifier
             .size(size)
-            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .clip(CircleShape)
             .background(color)
             .clickable(onClick = onClick),
