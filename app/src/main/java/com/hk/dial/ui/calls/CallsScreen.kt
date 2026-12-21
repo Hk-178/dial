@@ -84,6 +84,7 @@ fun CallsScreen(
     onDialPick: (T9Match) -> Unit = {},
     onDialInfo: (T9Match) -> Unit = {},
     onNoMatchAction: (String) -> Unit = {},
+    onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> Unit = {},
 ) {
     val context = LocalContext.current
     val viewModel = remember { CallsViewModel(context) }
@@ -106,6 +107,16 @@ fun CallsScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var searchPageOpen by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.selectionMode, state.selectedIds.size) {
+        onSelectionChanged(
+            com.hk.dial.ui.SelectionBarState(
+                active = state.selectionMode,
+                count = state.selectedIds.size,
+                onDelete = { if (state.selectedIds.isNotEmpty()) showDeleteConfirm = true },
+            )
+        )
+    }
 
     Crossfade(
         targetState = when {
@@ -139,13 +150,15 @@ fun CallsScreen(
                     listState = listState,
                     actions = {
                         if (state.selectionMode) {
-                            GlasmioIconButton(onClick = { showDeleteConfirm = true }, enabled = state.selectedIds.isNotEmpty()) {
-                                SfIcon("trash", contentDescription = "Delete", size = 18.dp, tint = DialCoral)
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            GlasmioIconButton(onClick = { viewModel.clearSelection() }) {
-                                SfIcon("xmark", contentDescription = "Cancel selection", size = 16.dp, tint = LocalGlassColors.current.content)
-                            }
+                            androidx.compose.material3.TextButton(onClick = {
+                                // select all visible groups
+                                groups.forEach { if (it.key !in state.selectedIds) viewModel.toggleSelection(it) }
+                                if (state.selectedIds.isEmpty()) groups.firstOrNull()?.let { viewModel.enterSelection(it) }
+                            }) { Text("Select all", color = LocalGlassColors.current.content) }
+                            androidx.compose.material3.TextButton(onClick = {
+                                viewModel.clearSelection()
+                                onSelectionChanged(com.hk.dial.ui.SelectionBarState())
+                            }) { Text("Cancel", color = LocalGlassColors.current.content) }
                         } else {
                             GlasmioSegmentedControl(
                                 items = listOf(false to "All", true to "Missed"),

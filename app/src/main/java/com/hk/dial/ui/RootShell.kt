@@ -1,8 +1,14 @@
 package com.hk.dial.ui
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +42,17 @@ enum class DialTab(val label: String, val activeIcon: String, val inactiveIcon: 
     Keypad("Keypad", activeIcon = "circle.grid.3x3.fill", inactiveIcon = "circle.grid.3x3"),
 }
 
+data class SelectionBarState(
+    val active: Boolean = false,
+    val count: Int = 0,
+    val canFavourite: Boolean = false,
+    val favouriteLabel: String = "Favourite",
+    val favouriteIcon: String = "star",
+    val onFavourite: () -> Unit = {},
+    val onShare: () -> Unit = {},
+    val onDelete: () -> Unit = {},
+)
+
 private const val PREFS = "dial_prefs"
 private const val KEY_LAST_TAB = "last_tab"
 
@@ -49,9 +66,11 @@ fun RootShell() {
     }
     var tab by rememberSaveable { mutableStateOf(initial) }
     var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
+    var selection by remember { mutableStateOf(SelectionBarState()) }
     val contentBackdrop = rememberLayerBackdrop()
 
     fun selectTab(next: DialTab) {
+        if (selection.active) return
         tab = next
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_LAST_TAB, next.name).apply()
@@ -84,11 +103,12 @@ fun RootShell() {
                         label = "rootTab",
                     ) { current ->
                         when (current) {
-                            DialTab.Favourites -> FavouritesScreen()
-                            DialTab.Recents -> CallsScreen()
+                            DialTab.Favourites -> FavouritesScreen(onSelectionChanged = { selection = it })
+                            DialTab.Recents -> CallsScreen(onSelectionChanged = { selection = it })
                             DialTab.Contacts -> ContactsScreen(
                                 prefillQuery = contactsSearchPrefill,
                                 onPrefillConsumed = { contactsSearchPrefill = null },
+                                onSelectionChanged = { selection = it },
                             )
                             DialTab.Keypad -> KeypadScreen(
                                 onOpenContactsSearch = { query ->
@@ -100,13 +120,51 @@ fun RootShell() {
                     }
                 }
 
-                GlassPillBar(
-                    items = tabItems,
-                    selectedKey = tab,
-                    onItemClick = { selectTab(it) },
-                    itemWidth = 72.dp,
+                AnimatedContent(
+                    targetState = selection.active && tab != DialTab.Keypad,
+                    transitionSpec = {
+                        (slideInVertically(animationSpec = tween(300)) { it } + fadeIn(tween(220))) togetherWith
+                            (slideOutVertically(animationSpec = tween(260)) { it } + fadeOut(tween(180)))
+                    },
                     modifier = Modifier.align(Alignment.BottomCenter),
-                )
+                    label = "bottomBarSwap",
+                ) { showActionBar ->
+                    if (showActionBar) {
+                        val actions = when (tab) {
+                            DialTab.Contacts -> listOf(
+                                GlassPillBarItem("fav", selection.favouriteLabel, selection.favouriteIcon, enabled = selection.count > 0),
+                                GlassPillBarItem("share", "Share", "square.and.arrow.up", enabled = selection.count > 0),
+                                GlassPillBarItem("delete", "Delete", "trash", enabled = selection.count > 0, tint = Color(0xFFFF6A67)),
+                            )
+                            DialTab.Recents -> listOf(
+                                GlassPillBarItem("delete", "Delete", "trash", enabled = selection.count > 0, tint = Color(0xFFFF6A67)),
+                            )
+                            DialTab.Favourites -> listOf(
+                                GlassPillBarItem("remove", "Remove", "star.slash", enabled = selection.count > 0, tint = Color(0xFFFF6A67)),
+                            )
+                            DialTab.Keypad -> emptyList()
+                        }
+                        GlassPillBar(
+                            items = actions,
+                            selectedKey = null,
+                            onItemClick = { key ->
+                                when (key) {
+                                    "fav" -> selection.onFavourite()
+                                    "share" -> selection.onShare()
+                                    "delete", "remove" -> selection.onDelete()
+                                }
+                            },
+                            itemWidth = 90.dp,
+                        )
+                    } else {
+                        GlassPillBar(
+                            items = tabItems,
+                            selectedKey = tab,
+                            onItemClick = { selectTab(it) },
+                            itemWidth = 72.dp,
+                        )
+                    }
+                }
             }
         },
     )
