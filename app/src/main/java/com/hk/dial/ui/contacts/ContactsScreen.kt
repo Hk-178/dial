@@ -5,7 +5,10 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -26,6 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -46,6 +52,7 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
 import java.util.Locale
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ContactsScreen(
     prefillQuery: String? = null,
@@ -58,6 +65,8 @@ fun ContactsScreen(
     var active by rememberSaveable { mutableStateOf(false) }
     var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
     val listState = rememberLazyListState()
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
 
     LaunchedEffect(Unit) {
         contacts = runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
@@ -77,6 +86,31 @@ fun ContactsScreen(
                 n.contains(q) || normalizePhoneNumber(n).contains(normalizePhoneNumber(q))
             }
         }
+    }
+
+    LaunchedEffect(selectionMode, selectedIds, contacts) {
+        val selectedContacts = contacts.filter { it.id in selectedIds }
+        val allFav = selectedContacts.isNotEmpty() && selectedContacts.all { it.starred }
+        onSelectionChanged(
+            com.hk.dial.ui.SelectionBarState(
+                active = selectionMode,
+                count = selectedIds.size,
+                favouriteLabel = if (allFav) "Unfavourite" else "Favourite",
+                favouriteIcon = if (allFav) "star.fill" else "star",
+                onFavourite = {
+                    val ids = selectedIds
+                    contacts = contacts.map { if (it.id in ids) it.copy(starred = !allFav) else it }
+                },
+                onShare = { shareContacts(context, contacts.filter { it.id in selectedIds }) },
+                onDelete = {
+                    val ids = selectedIds
+                    contacts = contacts.filter { it.id !in ids }
+                    selectionMode = false
+                    selectedIds = emptySet()
+                    onSelectionChanged(com.hk.dial.ui.SelectionBarState())
+                },
+            )
+        )
     }
 
     GlasmioPinnedListPage(
@@ -115,21 +149,39 @@ fun ContactsScreen(
                     visible = true,
                     enter = fadeIn() + slideInVertically(initialOffsetY = { it / 4 }),
                 ) {
+                    val selected = contact.id in selectedIds
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(64.dp)
-                            .clickable {
-                                val number = contact.numbers.firstOrNull().orEmpty()
-                                if (number.isNotBlank()) {
-                                    val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    runCatching { context.startActivity(intent) }
-                                }
-                            }
+                            .combinedClickable(
+                                onClick = {
+                                    if (selectionMode) {
+                                        selectedIds = if (selected) selectedIds - contact.id else selectedIds + contact.id
+                                        if (selectedIds.isEmpty()) { selectionMode = false; onSelectionChanged(com.hk.dial.ui.SelectionBarState()) }
+                                    } else {
+                                        val number = contact.numbers.firstOrNull().orEmpty()
+                                        if (number.isNotBlank()) {
+                                            val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!selectionMode) {
+                                        selectionMode = true
+                                        selectedIds = setOf(contact.id)
+                                    }
+                                },
+                            )
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (selectionMode) {
+                            SelectionDot(selected = selected)
+                            Spacer(Modifier.width(10.dp))
+                        }
                         ContactAvatar(name = contact.name, number = contact.numbers.firstOrNull().orEmpty(), photoUri = contact.photoUri, size = 44.dp)
                         Spacer(Modifier.width(12.dp))
                         Text(
@@ -157,4 +209,39 @@ private fun highlight(name: String, query: String) = buildAnnotatedString {
         addStyle(SpanStyle(color = DialGreen, fontWeight = FontWeight.SemiBold), start, (start + needle.length).coerceAtMost(name.length))
         start = lower.indexOf(needle, start + needle.length)
     }
+}
+
+@Composable
+private fun SelectionDot(selected: Boolean) {
+    val colors = io.github.neoruaa.glasmio.core.LocalGlassColors.current
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .size(24.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (selected) com.hk.dial.theme.DialGreen else colors.container),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            SfIcon("checkmark", contentDescription = null, size = 12.dp, tint = androidx.compose.ui.graphics.Color.White)
+        }
+    }
+}
+
+private fun shareContacts(context: android.content.Context, contacts: List<Contact>) {
+    if (contacts.isEmpty()) return
+    val text = contacts.joinToString("\n\n") { c ->
+        buildString {
+            appendLine("BEGIN:VCARD")
+            appendLine("VERSION:3.0")
+            appendLine("FN:${c.name}")
+            c.numbers.forEach { appendLine("TEL:$it") }
+            append("END:VCARD")
+        }
+    }
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/x-vcard"
+        putExtra(Intent.EXTRA_TEXT, text)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(Intent.createChooser(intent, "Share contacts").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
