@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.hk.dial.data.calllog.CallLogEntry
+import com.hk.dial.data.calllog.CallLogRepository
 import com.hk.dial.data.contacts.ContactWriter
 import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.theme.DialCoral
@@ -66,7 +68,7 @@ import com.hk.dial.theme.DialGold
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.components.DialText
 import com.hk.dial.ui.components.rememberContactPhoto
-import com.hk.dial.util.avatarColorFor
+import com.hk.dial.util.avatarLetter
 import com.hk.dial.util.normalizePhoneNumber
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -74,6 +76,9 @@ import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.createProgressiveBackdropBlurRenderEffect
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +97,7 @@ data class CallDetail(
     val date: Long,
     val duration: Long,
     val count: Int,
+    val entryIds: List<Long> = emptyList(),
 )
 
 data class ContactDetailArgs(
@@ -124,6 +130,13 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
     var resolvedId by remember(args) { mutableStateOf(args.contactId) }
     var starred by remember(args) { mutableStateOf(args.starred ?: false) }
     var editing by remember { mutableStateOf(false) }
+    var emails by remember { mutableStateOf<List<String>>(emptyList()) }
+    var notes by remember { mutableStateOf("") }
+    var source by remember { mutableStateOf<String?>(null) }
+    var whatsApp by remember { mutableStateOf<String?>(null) }
+    var callHistory by remember(args) { mutableStateOf<List<CallLogEntry>>(emptyList()) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var refreshKey by remember { mutableStateOf(0) }
     val primaryNumber = displayNumbers.firstOrNull().orEmpty()
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
 
@@ -157,6 +170,33 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
         }
     }
 
+    fun deleteContact() {
+        val id = resolvedId ?: return
+        scope.launch {
+            val deleted = withContext(Dispatchers.IO) { ContactWriter(context).deleteContact(id) }
+            if (deleted) onBack()
+        }
+    }
+
+    // Extended contact data (emails, notes, source, WhatsApp) and previous calls.
+    LaunchedEffect(resolvedId, refreshKey) {
+        val id = resolvedId ?: return@LaunchedEffect
+        val data = withContext(Dispatchers.IO) { ContactWriter(context).readEditData(id) }
+        if (data != null) {
+            emails = data.emails
+            notes = data.notes
+            source = data.source
+            whatsApp = data.whatsApp
+        }
+    }
+
+    LaunchedEffect(args.call, args.number) {
+        val call = args.call ?: return@LaunchedEffect
+        callHistory = withContext(Dispatchers.IO) {
+            CallLogRepository(context).queryForNumber(args.number, limit = 6)
+        }.filter { it.id !in call.entryIds }.take(3)
+    }
+
     fun copyNumber(number: String) {
         clipboard?.setPrimaryClip(ClipData.newPlainText("Phone number", number))
         android.widget.Toast.makeText(context, "Number copied", android.widget.Toast.LENGTH_SHORT).show()
@@ -173,6 +213,7 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                     height = heroHeight,
                     starred = starred,
                     onToggleFavourite = if (resolvedId != null) ({ toggleFavourite() }) else null,
+                    onDelete = if (resolvedId != null) ({ showDeleteConfirm = true }) else null,
                     onBack = onBack,
                 )
 
@@ -211,6 +252,22 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                                     systemName = "clock.arrow.circlepath",
                                 )
                             }
+                            callHistory.forEachIndexed { index, entry ->
+                                GlasmioListRow(
+                                    title = when {
+                                        entry.isMissed -> "Missed call"
+                                        entry.isOutgoing -> "Outgoing call"
+                                        else -> "Incoming call"
+                                    },
+                                    subtitle = buildString {
+                                        append(formatCallTimestamp(entry.date))
+                                        if (entry.duration > 0) append(" · ${formatCallDuration(entry.duration)}")
+                                    },
+                                    systemName = if (entry.isOutgoing) "arrow.up.right" else "arrow.down.left",
+                                    titleColor = if (entry.isMissed) DialCoral else Color.Unspecified,
+                                    showTopSeparator = true,
+                                )
+                            }
                         }
                         Spacer(Modifier.height(16.dp))
                     }
@@ -238,12 +295,49 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                     }
 
                     Spacer(Modifier.height(16.dp))
+                    if (emails.isNotEmpty()) {
+                        GlasmioGroupedList {
+                            emails.forEachIndexed { index, email ->
+                                GlasmioListRow(
+                                    title = email,
+                                    systemName = "envelope",
+                                    showTopSeparator = index > 0,
+                                    onClick = { openEmail(context, email) },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    whatsApp?.let { wa ->
+                        GlasmioGroupedList {
+                            GlasmioListRow(
+                                title = "WhatsApp",
+                                subtitle = wa,
+                                systemName = "message.fill",
+                                showTopSeparator = false,
+                                onClick = { openWhatsApp(context, wa) },
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    source?.let { src ->
+                        GlasmioGroupedList {
+                            GlasmioListRow(
+                                title = "Source",
+                                detail = src,
+                                systemName = "square.stack.3d.up",
+                                showTopSeparator = false,
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
                     GlasmioGroupedList {
                         GlasmioListRow(
                             title = "Notes",
-                            subtitle = "No notes",
+                            subtitle = notes.ifBlank { "No notes" },
                             systemName = "note.text",
                             showTopSeparator = false,
+                            onClick = if (resolvedId != null) ({ editing = true }) else null,
                         )
                     }
                     Spacer(Modifier.height(40.dp))
@@ -268,10 +362,21 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                         displayNumbers = newNumbers
                         displayPhotoUri = newPhotoUri
                         editing = false
+                        refreshKey++
                     },
                 )
             }
         }
+
+        GlasmioAlertDialog(
+            visible = showDeleteConfirm,
+            title = "Delete contact?",
+            onDismissRequest = { showDeleteConfirm = false },
+            buttons = listOf(
+                GlasmioAlertButtonSpec("Cancel", { showDeleteConfirm = false }, GlasmioAlertButtonRole.Cancel),
+                GlasmioAlertButtonSpec("Delete", { showDeleteConfirm = false; deleteContact() }, GlasmioAlertButtonRole.Destructive),
+            ),
+        )
     }
 }
 
@@ -283,14 +388,18 @@ private fun ContactHero(
     height: Dp,
     starred: Boolean,
     onToggleFavourite: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
     onBack: () -> Unit,
 ) {
     val colors = LocalGlassColors.current
     val photo = rememberContactPhoto(photoUri, targetPx = 900)
+    // Only a real, reasonably large photo gets the full header. Small synced
+    // thumbnails fall back to the neutral circle so they are not stretched.
+    val hasLargePhoto = photo != null && photo.width >= 512
     var layerSize by remember { mutableStateOf(IntSize.Zero) }
 
-    Box(Modifier.fillMaxWidth().height(height).clipToBounds()) {
-        if (photo != null) {
+    if (hasLargePhoto) {
+        Box(Modifier.fillMaxWidth().height(height).clipToBounds()) {
             Image(
                 bitmap = photo,
                 contentDescription = null,
@@ -311,69 +420,113 @@ private fun ContactHero(
                         }
                     },
             )
-        } else {
-            // Placeholder image when the contact has no photo at all.
+
+            // Progressive fade into the black page for legibility over the image.
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        listOf(avatarColorFor(name).copy(alpha = 0.9f), Color.Black)
+                        0f to Color.Black.copy(alpha = 0.2f),
+                        0.45f to Color.Transparent,
+                        0.8f to Color.Black.copy(alpha = 0.5f),
+                        1f to Color.Black,
                     )
-                ),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon(
-                    "person.fill",
-                    contentDescription = null,
-                    size = height * 0.45f,
-                    tint = Color.White.copy(alpha = 0.16f),
-                )
-            }
-        }
-
-        // Progressive fade into the black page for legibility over any image.
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.2f),
-                    0.45f to Color.Transparent,
-                    0.8f to Color.Black.copy(alpha = 0.5f),
-                    1f to Color.Black,
                 )
             )
-        )
 
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onBack) {
-                SfIcon("chevron.left", contentDescription = "Back", size = 18.dp, tint = colors.content)
-            }
-            Spacer(Modifier.weight(1f))
-            if (onToggleFavourite != null) {
-                GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onToggleFavourite) {
-                    SfIcon(
-                        if (starred) "star.fill" else "star",
-                        contentDescription = if (starred) "Remove from favourites" else "Add to favourites",
-                        size = 18.dp,
-                        tint = if (starred) DialGold else colors.content,
-                    )
+            ContactTopBar(starred, onToggleFavourite, onDelete, onBack)
+
+            Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 18.dp)) {
+                DialText(
+                    text = name.ifBlank { number },
+                    style = IosTypography.largeTitle,
+                    color = colors.content,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (number.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    DialText(number, style = IosTypography.subheadline, color = colors.secondaryContent)
                 }
             }
         }
+    } else {
+        Column(Modifier.fillMaxWidth().background(Color.Black)) {
+            ContactTopBar(starred, onToggleFavourite, onDelete, onBack)
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier
+                        .size(96.dp)
+                        .clip(CircleShape)
+                        .background(colors.container),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (photo != null) {
+                        Image(
+                            bitmap = photo,
+                            contentDescription = null,
+                            modifier = Modifier.matchParentSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        DialText(
+                            text = avatarLetter(name, number),
+                            style = IosTypography.largeTitle,
+                            color = colors.secondaryContent,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                DialText(
+                    text = name.ifBlank { number },
+                    style = IosTypography.largeTitle,
+                    color = colors.content,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+                if (number.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    DialText(number, style = IosTypography.subheadline, color = colors.secondaryContent)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
 
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 18.dp)) {
-            DialText(
-                text = name.ifBlank { number },
-                style = IosTypography.largeTitle,
-                color = colors.content,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (number.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                DialText(number, style = IosTypography.subheadline, color = colors.secondaryContent)
+@Composable
+private fun ContactTopBar(
+    starred: Boolean,
+    onToggleFavourite: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    onBack: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onBack) {
+            SfIcon("chevron.left", contentDescription = "Back", size = 18.dp, tint = colors.content)
+        }
+        Spacer(Modifier.weight(1f))
+        if (onToggleFavourite != null) {
+            GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onToggleFavourite) {
+                SfIcon(
+                    if (starred) "star.fill" else "star",
+                    contentDescription = if (starred) "Remove from favourites" else "Add to favourites",
+                    size = 18.dp,
+                    tint = if (starred) DialGold else colors.content,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        if (onDelete != null) {
+            GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onDelete) {
+                SfIcon("trash", contentDescription = "Delete contact", size = 18.dp, tint = DialCoral)
             }
         }
     }
@@ -449,6 +602,20 @@ private fun shareVCard(context: Context, name: String, numbers: List<String>) {
     runCatching {
         context.startActivity(Intent.createChooser(send, "Share contact").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+}
+
+private fun openEmail(context: Context, address: String) {
+    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(address)}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openWhatsApp(context: Context, number: String) {
+    val digits = number.filter { it.isDigit() || it == '+' }.trimStart('+')
+    if (digits.isBlank()) return
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
 }
 
 private fun formatCallTimestamp(millis: Long): String {

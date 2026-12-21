@@ -2,6 +2,7 @@ package com.hk.dial.ui
 
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -173,6 +175,7 @@ fun RootShell() {
                                             date = group.date,
                                             duration = group.duration,
                                             count = group.count,
+                                            entryIds = group.entryIds,
                                         ),
                                     )
                                 },
@@ -322,43 +325,31 @@ fun RootShell() {
 
                 val layoutDirection = LocalLayoutDirection.current
                 val directionSign = if (layoutDirection == LayoutDirection.Ltr) 1 else -1
-                val pushIn = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { directionSign * it }
-                val popOut = slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 360f)) { directionSign * it }
-                val pushOut = slideOutHorizontally(tween(200)) { -directionSign * it / 4 }
-                val popIn = slideInHorizontally(tween(200)) { -directionSign * it / 4 }
+                val pageEnter = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { directionSign * it } + fadeIn(tween(140))
+                val pageExit = slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 360f)) { directionSign * it } + fadeOut(tween(120))
 
-                AnimatedContent(
-                    targetState = showSettings,
-                    transitionSpec = {
-                        if (targetState) {
-                            (pushIn + fadeIn(tween(140))) togetherWith (pushOut + fadeOut(tween(140)))
-                        } else {
-                            (popIn + fadeIn(tween(140))) togetherWith (popOut + fadeOut(tween(120)))
-                        }
-                    },
+                AnimatedVisibility(
+                    visible = showSettings,
+                    enter = pageEnter,
+                    exit = pageExit,
                     modifier = Modifier.fillMaxSize(),
-                    label = "settingsPage",
-                ) { open ->
-                    if (open) {
-                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Black)) {
-                            SettingsScreen(onBack = { showSettings = false })
-                        }
+                ) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsScreen(onBack = { showSettings = false })
                     }
                 }
 
-                AnimatedContent(
-                    targetState = detail,
-                    transitionSpec = {
-                        if (targetState != null) {
-                            (pushIn + fadeIn(tween(140))) togetherWith (pushOut + fadeOut(tween(140)))
-                        } else {
-                            (popIn + fadeIn(tween(140))) togetherWith (popOut + fadeOut(tween(120)))
-                        }
-                    },
+                // Keep the last page around while it slides back out, so it returns
+                // exactly the way it came in instead of crossfading somewhere else.
+                var shownDetail by remember { mutableStateOf<ContactDetailArgs?>(null) }
+                LaunchedEffect(detail) { if (detail != null) shownDetail = detail }
+                AnimatedVisibility(
+                    visible = detail != null,
+                    enter = pageEnter,
+                    exit = pageExit,
                     modifier = Modifier.fillMaxSize(),
-                    label = "detailPage",
-                ) { d ->
-                    if (d != null) {
+                ) {
+                    shownDetail?.let { d ->
                         ContactDetailScreen(args = d, onBack = { detail = null })
                     }
                 }

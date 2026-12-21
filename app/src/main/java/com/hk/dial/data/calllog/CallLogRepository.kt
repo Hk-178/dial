@@ -47,7 +47,30 @@ class CallLogRepository(private val context: Context) {
         awaitClose { runCatching { resolver.unregisterContentObserver(observer) } }
     }.onStart { emit(Unit) }.conflate()
 
-    suspend fun query(limit: Int, offset: Int): List<CallLogEntry> = withContext(Dispatchers.IO) {
+    suspend fun query(limit: Int, offset: Int): List<CallLogEntry> {
+        val entries = queryPage(limit, offset, null, null)
+        if (offset == 0) firstPageCache = entries
+        return entries
+    }
+
+    /** Previous calls with the same number, newest first (used by the call info page). */
+    suspend fun queryForNumber(number: String, limit: Int = 4): List<CallLogEntry> {
+        if (number.isBlank()) return emptyList()
+        val direct = queryPage(limit, 0, "${CallLog.Calls.NUMBER} = ?", arrayOf(number))
+        if (direct.isNotEmpty()) return direct
+        val normalized = normalizePhoneNumber(number)
+        if (normalized.isBlank()) return emptyList()
+        return queryPage(200, 0, null, null)
+            .filter { normalizePhoneNumber(it.number) == normalized }
+            .take(limit)
+    }
+
+    private suspend fun queryPage(
+        limit: Int,
+        offset: Int,
+        selection: String?,
+        selectionArgs: Array<String>?,
+    ): List<CallLogEntry> = withContext(Dispatchers.IO) {
         val projection = arrayOf(
             CallLog.Calls._ID,
             CallLog.Calls.NUMBER,
@@ -70,8 +93,8 @@ class CallLogRepository(private val context: Context) {
             resolver.query(
                 uri,
                 projection,
-                null,
-                null,
+                selection,
+                selectionArgs,
                 "${CallLog.Calls.DATE} DESC",
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndex(CallLog.Calls._ID)
@@ -104,7 +127,6 @@ class CallLogRepository(private val context: Context) {
                 }
             }
         }
-        if (offset == 0) firstPageCache = entries
         entries
     }
 

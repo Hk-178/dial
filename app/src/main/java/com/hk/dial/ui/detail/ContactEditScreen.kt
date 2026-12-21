@@ -8,10 +8,18 @@ import android.graphics.BitmapFactory
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,7 +28,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,13 +50,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.hk.dial.data.contacts.ContactEditData
+import com.hk.dial.data.contacts.ContactNameParts
 import com.hk.dial.data.contacts.ContactWriter
+import com.hk.dial.data.contacts.EditableNumber
 import com.hk.dial.theme.DialCoral
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.components.DialText
@@ -58,11 +72,28 @@ import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioPopover
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Full-screen black edit sheet: photo, name, every number, and the per-contact ringtone. */
+private val NumberTypes = listOf(
+    Phone.TYPE_MOBILE to ("Mobile" to "phone"),
+    Phone.TYPE_HOME to ("Home" to "house"),
+    Phone.TYPE_WORK to ("Work" to "briefcase"),
+    Phone.TYPE_MAIN to ("Main" to "star"),
+    Phone.TYPE_OTHER to ("Other" to "ellipsis"),
+)
+
+private fun numberTypeLabel(type: Int): String = when (type) {
+    Phone.TYPE_HOME -> "home"
+    Phone.TYPE_WORK -> "work"
+    Phone.TYPE_MAIN -> "main"
+    Phone.TYPE_OTHER -> "other"
+    else -> "mobile"
+}
+
+/** Full-screen black edit sheet: photo, structured name, numbers, emails, ringtone, notes. */
 @Composable
 fun ContactEditScreen(
     contactId: Long,
@@ -75,15 +106,29 @@ fun ContactEditScreen(
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(initialName) }
-    var numbers by remember { mutableStateOf(initialNumbers.ifEmpty { listOf("") }) }
+    var nameParts by remember { mutableStateOf(ContactNameParts(first = initialName)) }
+    var nameExpanded by remember { mutableStateOf(false) }
+    var numbers by remember { mutableStateOf(initialNumbers.map { EditableNumber(it) }) }
+    var emails by remember { mutableStateOf<List<String>>(emptyList()) }
     var ringtone by remember { mutableStateOf<String?>(null) }
+    var notes by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var pendingPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var pendingPreview by remember { mutableStateOf<ImageBitmap?>(null) }
     var removePhoto by remember { mutableStateOf(false) }
     val storedPhoto = rememberContactPhoto(if (removePhoto) null else initialPhotoUri)
     val preview = pendingPreview ?: storedPhoto
+
+    LaunchedEffect(contactId) {
+        val data = withContext(Dispatchers.IO) { ContactWriter(context).readEditData(contactId) }
+        if (data != null) {
+            nameParts = if (data.nameParts.displayName.isBlank()) nameParts else data.nameParts
+            numbers = data.numbers.ifEmpty { numbers }
+            emails = data.emails
+            ringtone = data.ringtone
+            notes = data.notes
+        }
+    }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -93,10 +138,6 @@ fun ContactEditScreen(
             pendingPreview = encoded.second
             removePhoto = false
         }
-    }
-
-    LaunchedEffect(contactId) {
-        ringtone = withContext(Dispatchers.IO) { ContactWriter(context).readRingtone(contactId) }
     }
 
     val pickRingtone = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -118,16 +159,23 @@ fun ContactEditScreen(
     fun save() {
         if (saving) return
         saving = true
-        val cleanName = name.trim()
-        val cleanNumbers = numbers.map { it.trim() }.filter { it.isNotEmpty() }
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                ContactWriter(context).save(contactId, cleanName, cleanNumbers, ringtone, pendingPhoto, removePhoto)
+                ContactWriter(context).save(
+                    contactId = contactId,
+                    nameParts = nameParts,
+                    numbers = numbers,
+                    emails = emails,
+                    ringtone = ringtone,
+                    notes = notes,
+                    photo = pendingPhoto,
+                    removePhoto = removePhoto,
+                )
             }
             saving = false
             if (ok) {
                 val photoUri = withContext(Dispatchers.IO) { ContactWriter(context).photoUri(contactId) }
-                onSaved(cleanName, cleanNumbers, photoUri)
+                onSaved(nameParts.displayName, numbers.map { it.number }, photoUri)
             } else {
                 Toast.makeText(context, "Could not save contact", Toast.LENGTH_SHORT).show()
             }
@@ -137,7 +185,7 @@ fun ContactEditScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(androidx.compose.ui.graphics.Color.Black)
+            .background(Color.Black)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp)
@@ -207,33 +255,51 @@ fun ContactEditScreen(
             GlasmioGroupedList {
                 GlasmioListRow(
                     titleContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            DialText("Name", style = IosTypography.body, color = colors.secondaryContent, modifier = Modifier.width(72.dp))
-                            BasicTextField(
-                                value = name,
-                                onValueChange = { name = it },
-                                singleLine = true,
-                                textStyle = IosTypography.body.copy(color = colors.content),
-                                cursorBrush = SolidColor(DialGreen),
-                                modifier = Modifier.weight(1f),
-                            )
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { nameExpanded = !nameExpanded },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                DialText("Name", style = IosTypography.body, color = colors.secondaryContent, modifier = Modifier.width(72.dp))
+                                DialText(
+                                    nameParts.displayName.ifBlank { "Add name" },
+                                    style = IosTypography.body,
+                                    color = if (nameParts.displayName.isBlank()) colors.tertiaryContent else colors.content,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SfIcon(if (nameExpanded) "chevron.up" else "chevron.down", contentDescription = null, size = 13.dp, tint = colors.secondaryContent)
+                            }
+                            AnimatedVisibility(
+                                visible = nameExpanded,
+                                enter = expandVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                                exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
+                            ) {
+                                Column {
+                                    NameField("First", nameParts.first) { nameParts = nameParts.copy(first = it) }
+                                    NameField("Middle", nameParts.middle) { nameParts = nameParts.copy(middle = it) }
+                                    NameField("Last", nameParts.last) { nameParts = nameParts.copy(last = it) }
+                                }
+                            }
                         }
                     },
+                    subtitleContent = {},
                     showTopSeparator = false,
                 )
             }
 
             Spacer(Modifier.height(16.dp))
             GlasmioGroupedList {
-                numbers.forEachIndexed { index, number ->
+                numbers.forEachIndexed { index, entry ->
                     GlasmioListRow(
                         titleContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                DialText("mobile", style = IosTypography.body, color = colors.secondaryContent, modifier = Modifier.width(72.dp))
+                                NumberTypeLabel(entry.type) { type ->
+                                    numbers = numbers.mapIndexed { i, item -> if (i == index) item.copy(type = type) else item }
+                                }
                                 BasicTextField(
-                                    value = number,
+                                    value = entry.number,
                                     onValueChange = { updated ->
-                                        numbers = numbers.mapIndexed { i, n -> if (i == index) updated else n }
+                                        numbers = numbers.mapIndexed { i, item -> if (i == index) item.copy(number = updated) else item }
                                     },
                                     singleLine = true,
                                     textStyle = IosTypography.body.copy(color = colors.content),
@@ -248,9 +314,7 @@ fun ContactEditScreen(
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
-                                        .clickable {
-                                            numbers = numbers.filterIndexed { i, _ -> i != index }
-                                        },
+                                        .clickable { numbers = numbers.filterIndexed { i, _ -> i != index } },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     SfIcon("minus.circle.fill", contentDescription = "Remove number", size = 18.dp, tint = DialCoral)
@@ -263,8 +327,49 @@ fun ContactEditScreen(
                 GlasmioListRow(
                     title = "Add number",
                     systemName = "plus.circle.fill",
-                    showTopSeparator = true,
-                    onClick = { numbers = numbers + "" },
+                    showTopSeparator = numbers.isNotEmpty(),
+                    onClick = { numbers = numbers + EditableNumber("") },
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            GlasmioGroupedList {
+                emails.forEachIndexed { index, email ->
+                    GlasmioListRow(
+                        titleContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                DialText("email", style = IosTypography.body, color = colors.secondaryContent, modifier = Modifier.width(72.dp))
+                                BasicTextField(
+                                    value = email,
+                                    onValueChange = { updated ->
+                                        emails = emails.mapIndexed { i, item -> if (i == index) updated else item }
+                                    },
+                                    singleLine = true,
+                                    textStyle = IosTypography.body.copy(color = colors.content),
+                                    cursorBrush = SolidColor(DialGreen),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        },
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable { emails = emails.filterIndexed { i, _ -> i != index } },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SfIcon("minus.circle.fill", contentDescription = "Remove email", size = 18.dp, tint = DialCoral)
+                            }
+                        },
+                        showTopSeparator = index > 0,
+                    )
+                }
+                GlasmioListRow(
+                    title = "Add email",
+                    systemName = "envelope",
+                    showTopSeparator = emails.isNotEmpty(),
+                    onClick = { emails = emails + "" },
                 )
             }
 
@@ -291,7 +396,83 @@ fun ContactEditScreen(
                     },
                 )
             }
+
+            Spacer(Modifier.height(16.dp))
+            GlasmioGroupedList {
+                GlasmioListRow(
+                    titleContent = {
+                        Column {
+                            DialText("Notes", style = IosTypography.body, color = colors.secondaryContent)
+                            BasicTextField(
+                                value = notes,
+                                onValueChange = { notes = it },
+                                textStyle = IosTypography.body.copy(color = colors.content),
+                                cursorBrush = SolidColor(DialGreen),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(top = 6.dp),
+                            )
+                        }
+                    },
+                    subtitleContent = {},
+                    showTopSeparator = false,
+                )
+            }
             Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+@Composable
+private fun NameField(label: String, value: String, onValueChange: (String) -> Unit) {
+    val colors = LocalGlassColors.current
+    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        DialText(label, style = IosTypography.subheadline, color = colors.secondaryContent, modifier = Modifier.width(72.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = IosTypography.body.copy(color = colors.content),
+            cursorBrush = SolidColor(DialGreen),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun NumberTypeLabel(type: Int, onType: (Int) -> Unit) {
+    val colors = LocalGlassColors.current
+    var open by remember { mutableStateOf(false) }
+    GlasmioPopover(
+        visible = open,
+        onDismissRequest = { open = false },
+        adaptToSheet = false,
+        maxWidth = 200.dp,
+        anchor = {
+            DialText(
+                text = numberTypeLabel(type),
+                style = IosTypography.body,
+                color = DialGreen,
+                modifier = Modifier
+                    .width(72.dp)
+                    .clickable { open = true },
+            )
+        },
+    ) {
+        NumberTypes.forEach { (value, spec) ->
+            val (label, icon) = spec
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        open = false
+                        onType(value)
+                    }
+                    .padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SfIcon(icon, contentDescription = null, size = 16.dp, tint = DialGreen)
+                Spacer(Modifier.width(10.dp))
+                DialText(label, style = IosTypography.body, color = if (value == type) DialGreen else colors.content)
+            }
         }
     }
 }
