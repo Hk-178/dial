@@ -100,15 +100,3 @@ dependencies {
     implementation("io.github.neoruaa.glasmio:glasmio-icons:0.1.7")
 }
 
-/**
- * Trims the SF Symbols catalog to the symbols this app (and the Glasmio controls it uses)
- * can actually render.
- *
- * glasmio-icons packages the complete public SFCompose catalog (~80 MB). The asset index at
- * glasmio/sfcompose/index.sfc maps every symbol document to a slice of a numbered shard.
- * This task keeps the documents for:
- *  - every lowercase string literal in the app sources (SF symbol names are passed as strings),
- *  - the checked-in library list of symbols referenced inside Glasmio components,
- * resolves the alias table in names.sfc, keeps locale variants of kept symbols, and repacks
- * the kept documents into fresh shards.
- */

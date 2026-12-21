@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +70,22 @@ val DialPermissions = listOf(
         "Call alerts",
         "Show incoming calls over other apps.",
         "bell.badge",
+    ),
+    DialPermission(
+        Manifest.permission.RECORD_AUDIO,
+        "Microphone",
+        "Record calls when you tap Record.",
+        "mic",
+    ),
+    DialPermission(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        },
+        "Storage",
+        "Save and play your call recordings.",
+        "folder",
     ),
 )
 

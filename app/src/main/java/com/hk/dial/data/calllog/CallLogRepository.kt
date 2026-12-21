@@ -53,6 +53,23 @@ class CallLogRepository(private val context: Context) {
         return entries
     }
 
+    /** Most recent number in the call log, regardless of incoming/outgoing direction. */
+    suspend fun lastNumber(): String = withContext(Dispatchers.IO) {
+        val cursor = runCatching {
+            resolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER),
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC",
+            )
+        }.getOrNull() ?: return@withContext ""
+        cursor.use {
+            val column = it.getColumnIndex(CallLog.Calls.NUMBER)
+            if (column >= 0 && it.moveToFirst()) it.getString(column).orEmpty() else ""
+        }
+    }
+
     /** Previous calls with the same number, newest first (used by the call info page). */
     suspend fun queryForNumber(number: String, limit: Int = 4): List<CallLogEntry> {
         if (number.isBlank()) return emptyList()
