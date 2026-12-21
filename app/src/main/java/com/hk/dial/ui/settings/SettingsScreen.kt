@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.hk.dial.telecom.IncomingCallNotification
 import com.hk.dial.ui.calls.DockClearance
 import com.hk.dial.ui.components.DialText
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -57,6 +58,10 @@ fun SettingsScreen(onBack: () -> Unit) {
     var isDefaultDialer by remember { mutableStateOf(runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefaultDialer = runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)
+    }
+    val notificationPriority = remember(context) {
+        IncomingCallNotification.ensureChannel(context)
+        IncomingCallNotification.priorityLabel(context)
     }
 
     Column(
@@ -179,6 +184,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                         runCatching { roleLauncher.launch(manager.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }
                     }
                 }),
+            )
+            GlasmioListRow(
+                title = "Call notification priority",
+                subtitle = "Heads-up and full-screen incoming alerts",
+                systemName = "bell.badge",
+                detail = notificationPriority,
+                showTopSeparator = true,
+                onClick = { IncomingCallNotification.openSettings(context) },
             )
         }
 

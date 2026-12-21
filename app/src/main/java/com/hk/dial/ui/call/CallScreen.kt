@@ -714,14 +714,16 @@ private fun IncomingCallButtons(
             delay(1050)
         }
     }
-    val spread = 60.dp
+    val spread = 74.dp
     val drop = 72.dp
     Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .size(76.dp)
                 .graphicsLayer {
-                    translationX = progress * spread.toPx()
+                    // At rest the red button sits left; on answer both slide to the
+                    // centre and drop down to the cut-button position.
+                    translationX = (progress - 1f) * spread.toPx()
                     translationY = progress * drop.toPx()
                     val s = pulse.value + progress * 0.08f
                     scaleX = s
@@ -738,7 +740,7 @@ private fun IncomingCallButtons(
             Modifier
                 .size(76.dp)
                 .graphicsLayer {
-                    translationX = -progress * spread.toPx()
+                    translationX = (1f - progress) * spread.toPx()
                     translationY = progress * drop.toPx()
                     val s = (pulse.value + progress * 0.08f) * (1f - progress * 0.35f)
                     scaleX = s
