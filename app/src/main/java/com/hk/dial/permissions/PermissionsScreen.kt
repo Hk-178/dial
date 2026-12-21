@@ -85,6 +85,7 @@ fun PermissionsScreen(state: DialPermissionsState) {
                         subtitle = permission.why,
                         systemName = permission.symbol,
                         showTopSeparator = index > 0,
+                        onClick = if (granted) null else ({ state.requestPermission(permission.permission) }),
                         trailing = {
                             SfIcon(
                                 if (granted) "checkmark.circle.fill" else "circle",

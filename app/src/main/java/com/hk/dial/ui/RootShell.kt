@@ -4,16 +4,28 @@ import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -24,27 +36,48 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import io.github.neoruaa.glasmio.core.IosTypography
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.hk.dial.data.contacts.Contact
 import com.hk.dial.ui.calls.CallsScreen
 import com.hk.dial.ui.components.GlassPillBar
 import com.hk.dial.ui.components.GlassPillBarItem
+
 import com.hk.dial.ui.contacts.ContactsScreen
 import com.hk.dial.ui.favourites.FavouritesScreen
 import com.hk.dial.ui.keypad.KeypadScreen
 import com.hk.dial.ui.settings.SettingsScreen
 import com.hk.dial.ui.detail.ContactDetailArgs
 import com.hk.dial.ui.detail.ContactDetailScreen
+import com.hk.dial.ui.detail.CallDetail
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
+import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.hk.dial.ui.components.DialText
 
-enum class DialTab(val label: String, val activeIcon: String, val inactiveIcon: String) {
-    Favourites("Favourites", activeIcon = "star.fill", inactiveIcon = "star"),
-    Recents("Recents", activeIcon = "clock.fill", inactiveIcon = "clock"),
-    Contacts("Contacts", activeIcon = "person.2.fill", inactiveIcon = "person.2"),
-    Keypad("Keypad", activeIcon = "circle.grid.3x3.fill", inactiveIcon = "circle.grid.3x3"),
+enum class DialTab(val label: String, val symbol: SfSymbol, val selectedSymbol: SfSymbol) {
+    Favourites("Favourites", SfSymbol.Star, SfSymbol.StarFilled),
+    Recents("Recents", SfSymbol.Clock, SfSymbol.ClockFilled),
+    Contacts("Contacts", SfSymbol.Person2, SfSymbol.Person2Filled),
+    Keypad("Keypad", SfSymbol.CircleGrid3x3, SfSymbol.CircleGrid3x3Filled),
 }
 
 data class SelectionBarState(
@@ -67,6 +100,7 @@ fun RootShell() {
     var tab by rememberSaveable { mutableStateOf(DialTab.Keypad) }
     var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
     var selection by remember { mutableStateOf(SelectionBarState()) }
+    var clearSelectionTick by remember { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<ContactDetailArgs?>(null) }
     val contentBackdrop = rememberLayerBackdrop()
@@ -82,21 +116,23 @@ fun RootShell() {
         when {
             detail != null -> detail = null
             showSettings -> showSettings = false
-            selection.active -> { selection = SelectionBarState() }
+            selection.active -> { selection = SelectionBarState(); clearSelectionTick++ }
             tab != DialTab.Keypad -> tab = DialTab.Keypad
         }
     }
 
+    val compactProgress = remember { mutableStateOf(0f) }
     val tabItems = remember(tab) {
         DialTab.entries.map {
-            GlassPillBarItem(
+            GlasmioTabItem(
                 key = it,
                 label = it.label,
-                icon = if (it == tab) it.activeIcon else it.inactiveIcon,
+                symbol = if (it == tab) it.selectedSymbol else it.symbol,
             )
         }
     }
 
+    val colors = LocalGlassColors.current
     GlasmioBackdropHost(
         sampledColor = Color.Black,
         modifier = Modifier.fillMaxSize(),
@@ -110,16 +146,43 @@ fun RootShell() {
                 ) {
                     Crossfade(
                         targetState = tab,
-                        animationSpec = tween(durationMillis = 220),
+                        animationSpec = tween(durationMillis = 0),
                         label = "rootTab",
                     ) { current ->
                         when (current) {
-                            DialTab.Favourites -> FavouritesScreen(onSelectionChanged = { selection = it }, onOpenContact = { n, num, p -> detail = ContactDetailArgs(n, num, p) })
-                            DialTab.Recents -> CallsScreen(onSelectionChanged = { selection = it }, onOpenSettings = { showSettings = true }, onOpenContact = { n, num, p -> detail = ContactDetailArgs(n, num, p) })
+                            DialTab.Favourites -> FavouritesScreen(
+                                onSelectionChanged = { selection = it },
+                                clearSelectionTick = clearSelectionTick,
+                                onOpenContact = { contact -> detail = contact.toDetailArgs() },
+                            )
+                            DialTab.Recents -> CallsScreen(
+                                onSelectionChanged = { selection = it },
+                                clearSelectionTick = clearSelectionTick,
+                                onOpenSettings = { showSettings = true },
+                                onOpenContact = { group, resolvedPhoto ->
+                                    detail = ContactDetailArgs(
+                                        name = group.name ?: group.number,
+                                        number = group.number,
+                                        photoUri = resolvedPhoto ?: group.photoUri,
+                                        call = CallDetail(
+                                            label = when {
+                                                group.isMissed -> "Missed call"
+                                                group.isOutgoing -> "Outgoing call"
+                                                else -> "Incoming call"
+                                            },
+                                            date = group.date,
+                                            duration = group.duration,
+                                            count = group.count,
+                                        ),
+                                    )
+                                },
+                            )
                             DialTab.Contacts -> ContactsScreen(
                                 prefillQuery = contactsSearchPrefill,
                                 onPrefillConsumed = { contactsSearchPrefill = null },
                                 onSelectionChanged = { selection = it },
+                                clearSelectionTick = clearSelectionTick,
+                                onOpenContact = { contact -> detail = contact.toDetailArgs() },
                             )
                             DialTab.Keypad -> KeypadScreen(
                                 onOpenContactsSearch = { query ->
@@ -129,64 +192,187 @@ fun RootShell() {
                             )
                         }
                     }
+
+                    // Bottom fade lives inside the sampled content layer: it both dims the
+                    // page edge and gives the navigation glass a dark source plane instead
+                    // of the bright keypad keys / green call button.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.5f to Color.Black.copy(alpha = 0.45f),
+                                    1f to Color.Black.copy(alpha = 0.92f),
+                                )
+                            )
+                    )
                 }
 
                 AnimatedContent(
                     targetState = selection.active && tab != DialTab.Keypad,
                     transitionSpec = {
-                        (slideInVertically(animationSpec = tween(300)) { it } + fadeIn(tween(220))) togetherWith
-                            (slideOutVertically(animationSpec = tween(260)) { it } + fadeOut(tween(180)))
+                        (slideInVertically(animationSpec = tween(260)) { it / 2 } + fadeIn(tween(180))) togetherWith
+                            (slideOutVertically(animationSpec = tween(220)) { it / 2 } + fadeOut(tween(140)))
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                     label = "bottomBarSwap",
                 ) { showActionBar ->
                     if (showActionBar) {
-                        val actions = when (tab) {
-                            DialTab.Contacts -> listOf(
-                                GlassPillBarItem("fav", selection.favouriteLabel, selection.favouriteIcon, enabled = selection.count > 0),
-                                GlassPillBarItem("share", "Share", "square.and.arrow.up", enabled = selection.count > 0),
-                                GlassPillBarItem("delete", "Delete", "trash", enabled = selection.count > 0, tint = Color(0xFFFF6A67)),
-                            )
-                            DialTab.Recents -> listOf(
-                                GlassPillBarItem("delete", "Delete", "trash", enabled = selection.count > 0, tint = Color(0xFFFF6A67)),
-                            )
-                            DialTab.Favourites -> listOf(
-                                GlassPillBarItem("remove", "Remove", "star.slash", enabled = selection.count > 0, tint = Color(0xFFFF6A67)),
-                            )
-                            DialTab.Keypad -> emptyList()
-                        }
-                        GlassPillBar(
-                            items = actions,
-                            selectedKey = null,
-                            onItemClick = { key ->
-                                when (key) {
-                                    "fav" -> selection.onFavourite()
-                                    "share" -> selection.onShare()
-                                    "delete", "remove" -> selection.onDelete()
+                        when (tab) {
+                            DialTab.Contacts -> {
+                                GlassSurface(
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .padding(bottom = 10.dp)
+                                        .navigationBarsPadding(),
+                                    shape = RoundedCornerShape(999.dp),
+                                    emphasis = GlassEmphasis.Regular,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(
+                                                enabled = selection.count > 0,
+                                                indication = null,
+                                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                            ) { selection.onFavourite() },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            io.github.neoruaa.glasmio.icons.SfIcon(selection.favouriteIcon, contentDescription = selection.favouriteLabel, size = 22.dp, tint = colors.content.copy(alpha = if (selection.count > 0) 1f else 0.35f))
+                                        }
+                                        androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(
+                                                enabled = selection.count > 0,
+                                                indication = null,
+                                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                            ) { selection.onShare() },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            io.github.neoruaa.glasmio.icons.SfIcon("square.and.arrow.up", contentDescription = "Share", size = 22.dp, tint = colors.content.copy(alpha = if (selection.count > 0) 1f else 0.35f))
+                                        }
+                                        androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(
+                                                enabled = selection.count > 0,
+                                                indication = null,
+                                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                            ) { selection.onDelete() },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            io.github.neoruaa.glasmio.icons.SfIcon("trash", contentDescription = "Delete", size = 24.dp, tint = Color(0xFFFF453A).copy(alpha = if (selection.count > 0) 1f else 0.35f))
+                                        }
+                                    }
                                 }
-                            },
-                            itemWidth = 90.dp,
-                        )
+                            }
+                            DialTab.Recents -> {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding(),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    GlasmioButton(
+                                        onClick = selection.onDelete,
+                                        enabled = selection.count > 0,
+                                        size = GlasmioButtonSize.Large,
+                                        emphasis = GlassEmphasis.Prominent,
+                                        destructive = true,
+                                    ) {
+                                        io.github.neoruaa.glasmio.icons.SfIcon("trash", contentDescription = "Delete", size = 24.dp, tint = Color.White)
+                                    }
+                                }
+                            }
+                            DialTab.Favourites -> {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding(),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    GlasmioButton(
+                                        onClick = selection.onDelete,
+                                        enabled = selection.count > 0,
+                                        size = GlasmioButtonSize.Large,
+                                        emphasis = GlassEmphasis.Prominent,
+                                        destructive = true,
+                                    ) {
+                                        io.github.neoruaa.glasmio.icons.SfIcon("trash", contentDescription = "Remove", size = 24.dp, tint = Color.White)
+                                    }
+                                }
+                            }
+                            DialTab.Keypad -> {}
+                        }
                     } else {
-                        GlassPillBar(
+                        GlasmioNavigationBar(
                             items = tabItems,
                             selectedKey = tab,
-                            onItemClick = { selectTab(it) },
-                            itemWidth = 72.dp,
+                            onSelected = { selectTab(it) },
+                            onExpand = {},
+                            compactProgress = compactProgress,
+                            compactSize = 44.dp,
+                            backdrop = contentBackdrop,
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 10.dp)
+                                .navigationBarsPadding(),
                         )
                     }
                 }
 
-                if (showSettings) {
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Black)) {
-                        SettingsScreen(onBack = { showSettings = false })
+                val layoutDirection = LocalLayoutDirection.current
+                val directionSign = if (layoutDirection == LayoutDirection.Ltr) 1 else -1
+                val pushIn = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { directionSign * it }
+                val popOut = slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 360f)) { directionSign * it }
+                val pushOut = slideOutHorizontally(tween(200)) { -directionSign * it / 4 }
+                val popIn = slideInHorizontally(tween(200)) { -directionSign * it / 4 }
+
+                AnimatedContent(
+                    targetState = showSettings,
+                    transitionSpec = {
+                        if (targetState) {
+                            (pushIn + fadeIn(tween(140))) togetherWith (pushOut + fadeOut(tween(140)))
+                        } else {
+                            (popIn + fadeIn(tween(140))) togetherWith (popOut + fadeOut(tween(120)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "settingsPage",
+                ) { open ->
+                    if (open) {
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Black)) {
+                            SettingsScreen(onBack = { showSettings = false })
+                        }
                     }
                 }
-                val d = detail
-                if (d != null) {
-                    ContactDetailScreen(args = d, onBack = { detail = null })
+
+                AnimatedContent(
+                    targetState = detail,
+                    transitionSpec = {
+                        if (targetState != null) {
+                            (pushIn + fadeIn(tween(140))) togetherWith (pushOut + fadeOut(tween(140)))
+                        } else {
+                            (popIn + fadeIn(tween(140))) togetherWith (popOut + fadeOut(tween(120)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "detailPage",
+                ) { d ->
+                    if (d != null) {
+                        ContactDetailScreen(args = d, onBack = { detail = null })
+                    }
                 }
             }
         },
     )
 }
+
+private fun Contact.toDetailArgs() = ContactDetailArgs(
+    name = name,
+    number = numbers.firstOrNull().orEmpty(),
+    photoUri = photoUri,
+    numbers = numbers,
+    contactId = id,
+    lookupKey = lookupKey,
+    starred = starred,
+)

@@ -4,24 +4,31 @@ package com.hk.dial.ui.keypad
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedContent
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +44,7 @@ import com.hk.dial.ui.components.DialText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,12 +52,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,13 +73,18 @@ import com.hk.dial.ui.calls.LastDialed
 import com.hk.dial.ui.components.ContactAvatar
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
-import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioPopover
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 private data class KeyDef(val digit: String, val letters: String = "")
@@ -77,9 +96,14 @@ private val keypadRows = listOf(
     listOf(KeyDef("*"), KeyDef("0", "+"), KeyDef("#")),
 )
 
-private val KeySize = 76.dp
-private val KeyGapH = 22.dp
-private val KeyGapV = 14.dp
+private val KeySizeMax = 72.dp
+private val KeySizeMin = 44.dp
+private val KeyGapH = 20.dp
+private val KeyGapV = 12.dp
+private val NumberAreaHeight = 64.dp
+
+/** Height permanently reserved for the suggestion list so it can never move the dialpad. */
+private val SuggestionAreaHeight = 132.dp
 
 @Composable
 fun KeypadScreen(
@@ -91,171 +115,222 @@ fun KeypadScreen(
     LaunchedEffect(Unit) { viewModel.start() }
     val state = viewModel.state
     var pendingNumber by remember { mutableStateOf<String?>(null) }
+    // Plain-text selection state: no input chrome, just a highlight plus actions.
+    var selecting by remember { mutableStateOf(false) }
+    // Clipboard is re-read on resume and after in-app copy/cut, so the paste affordance
+    // reflects the current clipboard instead of the one at first composition.
+    var clipboardRefresh by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { clipboardRefresh++ }
+    val clipboardDigits = remember(clipboardRefresh) { readClipboardDigits(context) }
 
     Box(Modifier.fillMaxSize()) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = DockClearance),
-            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                AnimatedVisibility(
-                    visible = state.number.isNotEmpty(),
-                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.8f),
-                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f),
-                ) {
-                    GlassSurface(
-                        modifier = Modifier.size(44.dp),
-                        shape = CircleShape,
-                        emphasis = GlassEmphasis.Regular,
-                        onClick = { openNewContact(context, state.number) },
+            // Three zones:
+            // 1. top: add-contact action + number display (below the status bar),
+            // 2. suggestions: reserved height, only its content animates,
+            // 3. bottom: dialpad + call/backspace anchored above the navigation bar.
+            // The flexible spacer only ever absorbs the suggestions, never the dialpad.
+            val topZoneHeight = 44.dp + 8.dp + NumberAreaHeight
+            val keypadFixed = KeyGapV * 3 + 12.dp
+            val keySize = ((maxHeight - topZoneHeight - SuggestionAreaHeight - keypadFixed) / 5)
+                .coerceIn(KeySizeMin, KeySizeMax)
+
+            Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().height(44.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SfIcon("person.badge.plus", contentDescription = "Add to contacts", size = 20.dp, tint = LocalGlassColors.current.content)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-
-            val display = formatDialNumber(state.number)
-            val fontSize = when {
-                display.length <= 10 -> 38.sp
-                display.length <= 14 -> 32.sp
-                display.length <= 18 -> 26.sp
-                else -> 22.sp
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                        onLongClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                            val digits = clip.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
-                            if (digits.isNotEmpty()) viewModel.setNumber(state.number + digits)
-                        },
-                    )
-                    .padding(vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = display.ifEmpty { " " },
-                    style = IosTypography.largeTitle.copy(fontSize = fontSize, fontWeight = FontWeight.Normal),
-                    color = LocalGlassColors.current.content,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                )
-            }
-
-            // Reserved space so keypad keys never move while typing (Amendment D).
-            Box(modifier = Modifier.fillMaxWidth().height(150.dp)) {
-                SuggestionCard(
-                    number = state.number,
-                    matches = state.matches,
-                    onPick = { viewModel.setNumber(it.number) },
-                    onMore = { onOpenContactsSearch(state.number) },
-                    onAdd = { openNewContact(context, state.number) },
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            keypadRows.forEachIndexed { index, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(KeyGapH), verticalAlignment = Alignment.CenterVertically) {
-                    row.forEach { key ->
-                        KeyCircle(
-                            digit = key.digit,
-                            letters = key.letters,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.appendDigit(key.digit)
-                            },
-                            onLongClick = when (key.digit) {
-                                "0" -> ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); viewModel.appendDigit("+") })
-                                else -> null
-                            },
-                        )
-                    }
-                }
-                if (index != keypadRows.lastIndex) Spacer(Modifier.height(KeyGapV))
-            }
-
-            Spacer(Modifier.height(18.dp))
-
-            Row(
-                modifier = Modifier.width(KeySize * 3 + KeyGapH * 2),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(KeySize), contentAlignment = Alignment.Center) { /* empty */ }
-
-                Spacer(Modifier.width(KeyGapH))
-
-                Box(Modifier.size(KeySize), contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .size(KeySize)
-                            .clip(CircleShape)
-                            .background(DialGreen)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                val target = state.number.ifBlank { LastDialed.number }
-                                if (target.isBlank()) return@clickable
-                                if (state.number.isBlank()) viewModel.setNumber(target)
-                                val accounts = availableCallAccounts(context)
-                                if (accounts.size > 1) pendingNumber = target else placeCall(context, target, accounts.firstOrNull())
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SfIcon(
-                            if (wifiCallingAvailable(context)) "phone.badge.waveform.fill" else "phone.fill",
-                            contentDescription = "Call",
-                            size = 30.dp,
-                            tint = Color.White,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.width(KeyGapH))
-
-                Box(Modifier.size(KeySize), contentAlignment = Alignment.Center) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = state.number.isNotEmpty(),
-                        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.8f),
-                        exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.8f),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.backspace()
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
+                        AnimatedVisibility(
+                            visible = clipboardDigits.isNotEmpty(),
+                            enter = fadeIn(tween(150)) +
+                                expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f), expandFrom = Alignment.End),
+                            exit = fadeOut(tween(120)) +
+                                shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.End),
                         ) {
-                            SfIcon(
-                                "delete.left",
-                                contentDescription = "Backspace",
-                                size = 28.dp,
-                                tint = LocalGlassColors.current.content,
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                GlassCircleButton(
+                                    icon = "doc.on.clipboard",
+                                    contentDescription = "Paste number",
+                                    onClick = { viewModel.setNumber(state.number + clipboardDigits) },
+                                )
+                                // The gap lives inside the animated content, so it grows and
+                                // shrinks with the button instead of snapping in first.
+                                Spacer(Modifier.width(8.dp))
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = state.number.isNotEmpty(),
+                            enter = fadeIn(tween(150)) +
+                                expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f), expandFrom = Alignment.End),
+                            exit = fadeOut(tween(120)) +
+                                shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.End),
+                        ) {
+                            GlassCircleButton(
+                                icon = "person.badge.plus",
+                                contentDescription = "Add to contacts",
+                                onClick = { openNewContact(context, state.number) },
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    GlasmioPopover(
+                        visible = selecting,
+                        onDismissRequest = { selecting = false },
+                        adaptToSheet = false,
+                        anchor = {
+                            NumberDisplay(
+                                number = state.number,
+                                selected = selecting,
+                                onTap = { if (selecting) selecting = false },
+                                onLongPress = {
+                                    if (state.number.isEmpty()) {
+                                        // Empty state: paste the current clipboard number.
+                                        val digits = readClipboardDigits(context)
+                                        if (digits.isNotEmpty()) viewModel.setNumber(digits)
+                                    } else {
+                                        // With text: select it and offer copy/cut.
+                                        selecting = true
+                                    }
+                                },
+                            )
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PopoverIconAction("scissors", "Cut") {
+                                copyNumber(context, state.number)
+                                clipboardRefresh++
+                                viewModel.clear()
+                                selecting = false
+                            }
+                            Box(
+                                Modifier
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(LocalGlassColors.current.separator.copy(alpha = 0.6f))
+                            )
+                            PopoverIconAction("doc.on.doc", "Copy") {
+                                copyNumber(context, state.number)
+                                clipboardRefresh++
+                                selecting = false
+                            }
+                        }
+                    }
+                }
+
+                // Suggestions zone: fixed reservation, animated card inside. Because the
+                // dialpad lives in its own bottom zone, showing/hiding this never moves it.
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(SuggestionAreaHeight),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    SuggestionCard(
+                        number = if (selecting) "" else state.number,
+                        matches = state.matches,
+                        onPick = { viewModel.setNumber(it.number) },
+                        onMore = { onOpenContactsSearch(state.number) },
+                        onAdd = { openNewContact(context, state.number) },
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    keypadRows.forEachIndexed { index, row ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(KeyGapH),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            row.forEach { key ->
+                                KeyCircle(
+                                    digit = key.digit,
+                                    letters = key.letters,
+                                    size = keySize,
+                                    onClick = {
+                                        selecting = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.appendDigit(key.digit)
+                                    },
+                                    onLongClick = when (key.digit) {
+                                        "0" -> ({
+                                            selecting = false
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.appendDigit("+")
+                                        })
+                                        else -> null
+                                    },
+                                )
+                            }
+                        }
+                        if (index != keypadRows.lastIndex) Spacer(Modifier.height(KeyGapV))
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.width(keySize * 3 + KeyGapH * 2),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(keySize))
+
+                        Spacer(Modifier.width(KeyGapH))
+
+                        Box(Modifier.size(keySize), contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(keySize)
+                                    .clip(CircleShape)
+                                    .background(DialGreen)
+                                    .clickable {
+                                        selecting = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val target = state.number.ifBlank { LastDialed.number }
+                                        if (target.isBlank()) return@clickable
+                                        if (state.number.isBlank()) viewModel.setNumber(target)
+                                        val accounts = availableCallAccounts(context)
+                                        if (accounts.size > 1) pendingNumber = target
+                                        else placeCall(context, target, accounts.firstOrNull())
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SfIcon(
+                                    if (wifiCallingAvailable(context)) "phone.badge.waveform.fill" else "phone.fill",
+                                    contentDescription = "Call",
+                                    size = keySize * 0.42f,
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(KeyGapH))
+
+                        Box(Modifier.size(keySize), contentAlignment = Alignment.Center) {
+                            BackspaceButton(
+                                visible = state.number.isNotEmpty(),
+                                size = keySize,
+                                onBackspace = {
+                                    selecting = false
+                                    viewModel.backspace()
+                                    viewModel.state.number.isNotEmpty()
+                                },
+                                onClear = { viewModel.clear() },
                             )
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
         }
 
         val pending = pendingNumber
@@ -286,16 +361,149 @@ fun KeypadScreen(
     }
 }
 
+/** Glass circle with an explicit press-scale animation on top of the glass highlight. */
+@Composable
+private fun GlassCircleButton(
+    icon: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 800f),
+        label = "glassCirclePress",
+    )
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    pressed = true
+                    waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                    pressed = false
+                }
+            },
+    ) {
+        GlassSurface(
+            modifier = Modifier.fillMaxSize(),
+            shape = CircleShape,
+            emphasis = GlassEmphasis.Regular,
+            onClick = onClick,
+        ) {
+            SfIcon(
+                icon,
+                contentDescription = contentDescription,
+                size = 20.dp,
+                tint = LocalGlassColors.current.content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PopoverIconAction(
+    icon: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.84f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 800f),
+        label = "popoverActionPress",
+    )
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        SfIcon(
+            icon,
+            contentDescription = contentDescription,
+            size = 18.dp,
+            tint = LocalGlassColors.current.accent,
+        )
+    }
+}
+
+@Composable
+private fun NumberDisplay(
+    number: String,
+    selected: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val display = formatDialNumber(number)
+    val fontSize = when {
+        display.length <= 10 -> 38.sp
+        display.length <= 14 -> 32.sp
+        display.length <= 18 -> 26.sp
+        else -> 22.sp
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(NumberAreaHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTap,
+                onLongClick = onLongPress,
+            )
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val style = IosTypography.largeTitle.copy(fontSize = fontSize, fontWeight = FontWeight.Normal)
+        if (selected && display.isNotEmpty()) {
+            val highlight = LocalGlassColors.current.accent.copy(alpha = 0.35f)
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(background = highlight)) { append(display) }
+                },
+                style = style,
+                color = LocalGlassColors.current.content,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+            )
+        } else {
+            Text(
+                text = display.ifEmpty { " " },
+                style = style,
+                color = LocalGlassColors.current.content,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+            )
+        }
+    }
+}
+
 @Composable
 private fun KeyCircle(
     digit: String,
     letters: String,
+    size: Dp,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
     val colors = LocalGlassColors.current
     GlassSurface(
-        modifier = Modifier.size(KeySize),
+        modifier = Modifier.size(size),
         shape = CircleShape,
         emphasis = GlassEmphasis.Regular,
         onClick = onClick,
@@ -304,13 +512,17 @@ private fun KeyCircle(
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(
                 text = digit,
-                style = IosTypography.title1.copy(fontSize = 34.sp, fontWeight = FontWeight.Normal),
+                style = IosTypography.title1.copy(fontSize = (size.value * 0.47f).sp, fontWeight = FontWeight.Normal),
                 color = colors.content,
             )
             if (letters.isNotEmpty()) {
                 Text(
                     text = letters,
-                    style = IosTypography.caption2.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp),
+                    style = IosTypography.caption2.copy(
+                        fontSize = (size.value * 0.14f).coerceIn(8f, 10f).sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp,
+                    ),
                     color = colors.secondaryContent,
                 )
             } else if (digit == "0") {
@@ -324,6 +536,62 @@ private fun KeyCircle(
     }
 }
 
+/** Backspace with press-and-hold repeat that accelerates, then clears everything. */
+@Composable
+private fun BackspaceButton(
+    visible: Boolean,
+    size: Dp,
+    onBackspace: () -> Boolean,
+    onClear: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(pressed, interaction) {
+        if (!pressed) return@LaunchedEffect
+        delay(420)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val start = SystemClock.uptimeMillis()
+        var interval = 95L
+        while (true) {
+            if (!onBackspace()) break
+            if (SystemClock.uptimeMillis() - start >= 1400L) {
+                onClear()
+                break
+            }
+            delay(interval)
+            interval = (interval * 0.8f).toLong().coerceAtLeast(30L)
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.8f),
+        exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.8f),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = { onBackspace() },
+                    onLongClick = {},
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            SfIcon(
+                "delete.left",
+                contentDescription = "Backspace",
+                size = size * 0.4f,
+                tint = LocalGlassColors.current.content,
+            )
+        }
+    }
+}
+
 @Composable
 private fun SuggestionCard(
     number: String,
@@ -332,68 +600,51 @@ private fun SuggestionCard(
     onMore: () -> Unit,
     onAdd: () -> Unit,
 ) {
-    val colors = LocalGlassColors.current
     AnimatedVisibility(
         visible = number.isNotEmpty(),
-        enter = fadeIn(tween(180)) + slideInVertically(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 420f), initialOffsetY = { -24 }) + scaleIn(initialScale = 0.96f),
-        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.98f),
+        enter = fadeIn(tween(160)) +
+            slideInVertically(animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f), initialOffsetY = { -32 }) +
+            scaleIn(animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f), initialScale = 0.92f),
+        exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) +
+            scaleOut(spring(dampingRatio = 0.75f, stiffness = 420f), targetScale = 0.94f) +
+            slideOutVertically(spring(dampingRatio = 0.75f, stiffness = 420f)) { -it / 4 },
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF1C1C1E))
-                .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 380f))
-                .padding(vertical = 6.dp),
+        GlasmioGroupedList(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         ) {
-            val top = matches.firstOrNull()
-            AnimatedContent(targetState = top?.contact?.id to top?.number, label = "suggestionTop") { _ ->
-                if (top != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPick(top) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ContactAvatar(name = top.contact.name, number = top.number, photoUri = top.contact.photoUri, size = 36.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(top.contact.name, style = IosTypography.body, color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(top.number, style = IosTypography.footnote, color = colors.secondaryContent, maxLines = 1)
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onAdd)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                            SfIcon("person.badge.plus", contentDescription = null, size = 18.dp, tint = colors.secondaryContent)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text("Add to contacts", style = IosTypography.body, color = colors.content)
-                    }
+            val top = matches.take(1)
+            if (top.isNotEmpty()) {
+                top.forEachIndexed { index, match ->
+                    GlasmioListRow(
+                        title = match.contact.name,
+                        subtitle = match.number,
+                        showTopSeparator = index > 0,
+                        leading = {
+                            ContactAvatar(name = match.contact.name, number = match.number, photoUri = match.contact.photoUri, size = 34.dp)
+                        },
+                        onClick = { onPick(match) },
+                    )
                 }
-            }
-            if (top != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onMore)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        SfIcon("magnifyingglass", contentDescription = null, size = 18.dp, tint = colors.secondaryContent)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text("${matches.size} More Results", style = IosTypography.body, color = colors.content)
-                }
+                GlasmioListRow(
+                    title = "Search for \"$number\"",
+                    systemName = "magnifyingglass",
+                    showTopSeparator = true,
+                    onClick = onMore,
+                )
+            } else {
+                GlasmioListRow(
+                    title = "Add to contacts",
+                    subtitle = number,
+                    systemName = "person.badge.plus",
+                    showTopSeparator = false,
+                    onClick = onAdd,
+                )
+                GlasmioListRow(
+                    title = "Search for \"$number\"",
+                    systemName = "magnifyingglass",
+                    showTopSeparator = true,
+                    onClick = onMore,
+                )
             }
         }
     }
@@ -403,6 +654,18 @@ private fun formatDialNumber(raw: String): String {
     val country = Locale.getDefault().country.ifBlank { "US" }
     val formatted = runCatching { android.telephony.PhoneNumberUtils.formatNumber(raw, country) }.getOrNull()
     return formatted?.takeIf { it.isNotBlank() } ?: raw
+}
+
+private fun readClipboardDigits(context: Context): String = runCatching {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching ""
+    val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+    text.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+}.getOrDefault("")
+
+private fun copyNumber(context: Context, number: String) {
+    if (number.isEmpty()) return
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("Phone number", number))
 }
 
 private fun openNewContact(context: Context, number: String) {

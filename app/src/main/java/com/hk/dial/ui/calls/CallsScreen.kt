@@ -23,11 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import com.hk.dial.ui.components.DialText as Text
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hk.dial.data.calllog.CallGroup
 import com.hk.dial.data.contacts.Contact
 import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.theme.DialCoral
@@ -66,10 +67,15 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
+import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Space reserved for the floating dock so list content can scroll behind it. */
@@ -85,8 +91,9 @@ fun CallsScreen(
     onDialInfo: (T9Match) -> Unit = {},
     onNoMatchAction: (String) -> Unit = {},
     onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> Unit = {},
+    clearSelectionTick: Int = 0,
     onOpenSettings: () -> Unit = {},
-    onOpenContact: (name: String, number: String, photoUri: String?) -> Unit = { _, _, _ -> },
+    onOpenContact: (CallGroup, String?) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val viewModel = remember { CallsViewModel(context) }
@@ -94,7 +101,26 @@ fun CallsScreen(
     LaunchedEffect(viewModel) { viewModel.start() }
 
     val state = viewModel.state
+    LaunchedEffect(clearSelectionTick) {
+        if (clearSelectionTick > 0) viewModel.clearSelection()
+    }
+    BackHandler(enabled = state.selectedIds.isNotEmpty()) {
+        viewModel.clearSelection()
+    }
     val groups = remember(state) { viewModel.visibleGroups() }
+    val sections = remember(groups) { buildCallSections(groups) }
+    // The call log's cached photo can be missing or a thumbnail; prefer the live contact photo.
+    var contactPhotos by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(Unit) {
+        contactPhotos = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
+                .flatMap { contact ->
+                    val photo = contact.photoUri ?: return@flatMap emptyList()
+                    contact.numbers.map { normalizePhoneNumber(it) to photo }
+                }
+                .toMap()
+        }
+    }
     val listState = rememberLazyListState()
     val nearEnd by remember {
         derivedStateOf {
@@ -150,6 +176,7 @@ fun CallsScreen(
                     bottomPadding = DockClearance,
                     showScrollBar = false,
                     listState = listState,
+                    verticalArrangement = Arrangement.Top,
                     actions = {
                         if (state.selectionMode) {
                             Text("Select all", color = LocalGlassColors.current.content, modifier = Modifier.clickable {
@@ -204,33 +231,41 @@ fun CallsScreen(
                             }
                         }
                         else -> {
-                            itemsIndexed(groups, key = { _, item -> item.key }) { index, group ->
+                            items(
+                                items = sections,
+                                key = { "callSection_${it.key}" },
+                                contentType = { "callSection" },
+                            ) { section ->
                                 Column {
-                                    CallRow(
-                                        group = group,
-                                        selected = group.key in state.selectedIds,
-                                        selectionMode = state.selectionMode,
-                                        onClick = {
-                                            if (state.selectionMode) viewModel.toggleSelection(group)
-                                            else placeCall(context, group.number)
-                                        },
-                                        onLongClick = {
-                                            if (!state.selectionMode) viewModel.enterSelection(group)
-                                            else viewModel.toggleSelection(group)
-                                        },
-                                        onInfoClick = { onOpenContact(group.name ?: group.number, group.number, group.photoUri) },
+                                    Text(
+                                        text = section.label,
+                                        style = IosTypography.caption1,
+                                        color = LocalGlassColors.current.secondaryContent,
+                                        modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp),
                                     )
-                                    if (index < groups.lastIndex) {
-                                        Row(Modifier.fillMaxWidth()) {
-                                            Spacer(Modifier.width(72.dp))
-                                            Box(
-                                                Modifier
-                                                    .weight(1f)
-                                                    .height(0.5.dp)
-                                                    .background(LocalGlassColors.current.separator)
+                                    GlasmioGroupedList {
+                                        section.groups.forEachIndexed { index, group ->
+                                            CallRow(
+                                                group = group,
+                                                showTopSeparator = index > 0,
+                                                resolvedPhotoUri = contactPhotos[normalizePhoneNumber(group.number)],
+                                                selected = group.key in state.selectedIds,
+                                                selectionMode = state.selectionMode,
+                                                onClick = {
+                                                    if (state.selectionMode) viewModel.toggleSelection(group)
+                                                    else placeCall(context, group.number)
+                                                },
+                                                onLongClick = {
+                                                    if (!state.selectionMode) viewModel.enterSelection(group)
+                                                    else viewModel.toggleSelection(group)
+                                                },
+                                                onInfoClick = {
+                                                    onOpenContact(group, contactPhotos[normalizePhoneNumber(group.number)])
+                                                },
                                             )
                                         }
                                     }
+                                    Spacer(Modifier.height(10.dp))
                                 }
                             }
                         }
@@ -351,7 +386,7 @@ private fun DialMatchRow(
             color = colors.secondaryContent,
             maxLines = 1,
         )
-        GlasmioIconButton(onClick = onInfo, size = 32.dp) {
+        Box(modifier = Modifier.size(32.dp).clickable(onClick = onInfo), contentAlignment = Alignment.Center) {
             SfIcon("info.circle", contentDescription = "Contact details", size = 20.dp, tint = colors.secondaryContent)
         }
     }
@@ -538,5 +573,29 @@ private fun placeCall(context: Context, number: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(clean)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
+    }
+}
+
+private data class CallSection(val key: String, val label: String, val groups: List<CallGroup>)
+
+/** One grouped card per day, mirroring the Contacts alphabet sections. */
+private fun buildCallSections(groups: List<CallGroup>): List<CallSection> {
+    if (groups.isEmpty()) return emptyList()
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    val thisYear = DateTimeFormatter.ofPattern("d MMM")
+    val older = DateTimeFormatter.ofPattern("d MMM yyyy")
+    val byDay = linkedMapOf<LocalDate, MutableList<CallGroup>>()
+    groups.forEach { group ->
+        val day = Instant.ofEpochMilli(group.date).atZone(zone).toLocalDate()
+        byDay.getOrPut(day) { mutableListOf() } += group
+    }
+    return byDay.map { (day, dayGroups) ->
+        val label = when (day) {
+            today -> "Today"
+            today.minusDays(1) -> "Yesterday"
+            else -> if (day.year == today.year) thisYear.format(day) else older.format(day)
+        }
+        CallSection(key = day.toString(), label = label, groups = dayGroups)
     }
 }

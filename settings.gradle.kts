@@ -22,3 +22,11 @@ dependencyResolutionManagement {
 
 rootProject.name = "Dial"
 include(":app")
+
+// Aperture-style guideline: use Maven Glasmio modules. Only icons is substituted from local
+// source so we can extend SfSymbol enum for missing tab icons; assets are copied locally.
+includeBuild("../Glasmio") {
+    dependencySubstitution {
+        substitute(module("io.github.neoruaa.glasmio:glasmio-icons")).using(project(":glasmio-icons"))
+    }
+}

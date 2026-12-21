@@ -36,10 +36,24 @@ class CallsViewModel(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observeJob: Job? = null
 
-    var state by mutableStateOf(CallsUiState())
-        private set
-
     private val pageSize = 100
+    private val cachedFirstPage = CallLogRepository.cachedFirstPage()
+
+    // Seed from the last first page so switching back to Recents paints immediately;
+    // the content observer then refreshes it in the background.
+    var state by mutableStateOf(
+        if (cachedFirstPage.isNullOrEmpty()) {
+            CallsUiState()
+        } else {
+            CallsUiState(
+                loading = false,
+                entries = cachedFirstPage,
+                groups = groupCalls(cachedFirstPage),
+                endReached = cachedFirstPage.size < pageSize,
+            )
+        }
+    )
+        private set
 
     fun start() {
         if (observeJob != null) return

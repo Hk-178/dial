@@ -19,6 +19,18 @@ import kotlinx.coroutines.withContext
 class CallLogRepository(private val context: Context) {
     private val resolver: ContentResolver get() = context.contentResolver
 
+    companion object {
+        @Volatile
+        private var firstPageCache: List<CallLogEntry>? = null
+
+        /** Last loaded first page, so re-entering Recents renders instantly. */
+        fun cachedFirstPage(): List<CallLogEntry>? = firstPageCache
+
+        fun invalidateCache() {
+            firstPageCache = null
+        }
+    }
+
     fun observeChanges(): Flow<Unit> = callbackFlow {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
@@ -92,19 +104,22 @@ class CallLogRepository(private val context: Context) {
                 }
             }
         }
+        if (offset == 0) firstPageCache = entries
         entries
     }
 
     suspend fun deleteByIds(ids: List<Long>): Int = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext 0
         val placeholders = ids.joinToString(",") { "?" }
-        runCatching {
+        val deleted = runCatching {
             resolver.delete(
                 CallLog.Calls.CONTENT_URI,
                 "${CallLog.Calls._ID} IN ($placeholders)",
                 ids.map { it.toString() }.toTypedArray(),
             )
         }.getOrDefault(0)
+        if (deleted > 0) invalidateCache()
+        deleted
     }
 }
 

@@ -1,6 +1,7 @@
 package com.hk.dial.permissions
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,14 +9,16 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 data class DialPermission(
     val permission: String,
@@ -67,6 +70,7 @@ val DialPermissions = listOf(
 class DialPermissionsState(
     val granted: Map<String, Boolean>,
     val request: () -> Unit,
+    val requestPermission: (String) -> Unit,
     val openSettings: () -> Unit,
 ) {
     val allGranted: Boolean get() = granted.values.all { it }
@@ -76,30 +80,43 @@ class DialPermissionsState(
 @Composable
 fun rememberDialPermissions(): DialPermissionsState {
     val context = LocalContext.current
-    var refresh by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var granted by remember { mutableStateOf(readGrantedPermissions(context)) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { refresh++ }
+    ) { granted = readGrantedPermissions(context) }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
-
-    val granted = remember(refresh) {
-        DialPermissions.associate {
-            it.permission to (context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED)
+    // Both the permission dialog and the system settings page pause this activity.
+    // Re-read on every return so rows, the counter and the root switch stay in sync.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_RESUME) {
+                granted = readGrantedPermissions(context)
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    return remember(granted) {
-        DialPermissionsState(
-            granted = granted,
-            request = { launcher.launch(DialPermissions.map { it.permission }.toTypedArray()) },
-            openSettings = {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null),
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            },
-        )
-    }
+
+    return DialPermissionsState(
+        granted = granted,
+        request = {
+            val missing = DialPermissions.map { it.permission }.filter { granted[it] != true }
+            if (missing.isNotEmpty()) launcher.launch(missing.toTypedArray())
+        },
+        requestPermission = { permission -> launcher.launch(arrayOf(permission)) },
+        openSettings = {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        },
+    )
 }
+
+private fun readGrantedPermissions(context: Context): Map<String, Boolean> =
+    DialPermissions.associate {
+        it.permission to (context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED)
+    }
