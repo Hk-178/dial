@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -118,14 +120,15 @@ fun ImageCropScreen(
             Spacer(Modifier.weight(1f))
             DialText(title, style = IosTypography.headline, color = colors.content)
             Spacer(Modifier.weight(1f))
-            DialText(
-                "Done",
-                style = IosTypography.body,
-                color = DialGreen,
-                modifier = Modifier
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DialGreen)
                     .clickable { onDone(renderCrop(source, viewport, scale, offset, aspectRatio)) }
-                    .padding(8.dp),
-            )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                DialText("Done", style = IosTypography.body, color = Color.White)
+            }
         }
 
         Spacer(Modifier.weight(1f))

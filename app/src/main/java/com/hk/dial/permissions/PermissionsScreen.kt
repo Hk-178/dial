@@ -1,5 +1,13 @@
 package com.hk.dial.permissions
 
+import android.app.role.RoleManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,6 +43,17 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 @Composable
 fun PermissionsScreen(state: DialPermissionsState) {
     val colors = LocalGlassColors.current
+    val context = LocalContext.current
+    val roleManager = remember { context.getSystemService(RoleManager::class.java) }
+    var isDefaultDialer by remember { mutableStateOf(runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)) }
+    var requestPermissionsAfterRole by remember { mutableStateOf(false) }
+    val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        isDefaultDialer = runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)
+        if (requestPermissionsAfterRole) {
+            requestPermissionsAfterRole = false
+            state.request()
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -78,13 +97,33 @@ fun PermissionsScreen(state: DialPermissionsState) {
                 .verticalScroll(rememberScrollState()),
         ) {
             GlasmioGroupedList {
+                GlasmioListRow(
+                    title = "Default dialer",
+                    subtitle = if (isDefaultDialer) "Dial handles your calls" else "Required to answer and manage calls here",
+                    systemName = "phone.fill",
+                    showTopSeparator = false,
+                    trailing = {
+                        SfIcon(
+                            if (isDefaultDialer) "checkmark.circle.fill" else "circle",
+                            contentDescription = if (isDefaultDialer) "Default" else "Not default",
+                            size = 20.dp,
+                            tint = if (isDefaultDialer) DialGreen else colors.tertiaryContent,
+                        )
+                    },
+                    onClick = if (isDefaultDialer) null else ({
+                        val manager = roleManager
+                        if (manager != null) {
+                            runCatching { roleLauncher.launch(manager.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }
+                        }
+                    }),
+                )
                 DialPermissions.forEachIndexed { index, permission ->
                     val granted = state.granted[permission.permission] == true
                     GlasmioListRow(
                         title = permission.title,
                         subtitle = permission.why,
                         systemName = permission.symbol,
-                        showTopSeparator = index > 0,
+                        showTopSeparator = true,
                         onClick = if (granted) null else ({ state.requestPermission(permission.permission) }),
                         trailing = {
                             SfIcon(
@@ -106,7 +145,15 @@ fun PermissionsScreen(state: DialPermissionsState) {
             modifier = Modifier.padding(bottom = 10.dp),
         )
         GlasmioButton(
-            onClick = state.request,
+            onClick = {
+                val manager = roleManager
+                if (!isDefaultDialer && manager != null) {
+                    requestPermissionsAfterRole = true
+                    runCatching { roleLauncher.launch(manager.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }
+                } else {
+                    state.request()
+                }
+            },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             emphasis = io.github.neoruaa.glasmio.glass.GlassEmphasis.Prominent,
             navigationSurfaceColor = DialGreen,

@@ -24,11 +24,18 @@ class DialInCallService : InCallService() {
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         CallRegistry.add(call)
-        showCallUi()
+        if (call.details?.callDirection == Call.Details.DIRECTION_INCOMING && call.state == Call.STATE_RINGING) {
+            // Ringing calls start as a notification; tapping it (or the full-screen intent)
+            // brings the Compose call surface forward through MainActivity.
+            IncomingCallNotification.show(this, call)
+        } else {
+            showCallUi()
+        }
     }
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
+        IncomingCallNotification.dismiss(this)
         CallRegistry.remove(call)
     }
 
@@ -44,7 +51,10 @@ class DialInCallService : InCallService() {
 
     private fun showCallUi() {
         val intent = Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
         runCatching { startActivity(intent) }
     }
 }

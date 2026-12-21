@@ -56,6 +56,11 @@ object CallRegistry {
         val callback = object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) = update(call)
             override fun onDetailsChanged(call: Call, details: Call.Details) = update(call)
+
+            override fun onCallDestroyed(call: Call) {
+                service?.applicationContext?.let(IncomingCallNotification::dismiss)
+                update(call)
+            }
         }
         runCatching { call.registerCallback(callback) }
         callbacks[call] = callback

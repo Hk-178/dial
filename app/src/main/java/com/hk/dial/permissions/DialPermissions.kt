@@ -64,6 +64,12 @@ val DialPermissions = listOf(
         "Know the SIM state while calling.",
         "simcard",
     ),
+    DialPermission(
+        Manifest.permission.POST_NOTIFICATIONS,
+        "Call alerts",
+        "Show incoming calls over other apps.",
+        "bell.badge",
+    ),
 )
 
 @Stable
