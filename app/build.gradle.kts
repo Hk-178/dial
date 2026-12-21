@@ -24,10 +24,20 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("/data/data/ai.antigem/files/home/projects/dial-signing/release.jks")
+            storePassword = "dialrelease"
+            keyAlias = "dial"
+            keyPassword = "dialrelease"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

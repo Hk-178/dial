@@ -52,3 +52,20 @@ This file records pre-code audits and decisions made while implementing V2 (Amen
 | Contact detail | Back | neutral | round glass | Yes | `chevron.left` |
 | Contact detail | Edit/Share/Delete | neutral/neutral/destructive | library buttons | Delete no-glass unless allowed; back/round controls per list | `pencil`/`square.and.arrow.up`/`trash` |
 | Settings | toggles/chevrons/back | toggle/neutral | glass controls | Yes (6) | `chevron.left`/`chevron.right` |
+
+## Implementation notes (per milestone)
+- V1: Restored M1-style glass pill dock as reusable `GlassPillBar` (GlassSurface+SfIcon strings). 4 tabs: Favourites/Recents/Contacts/Keypad. Removed keypad sheet/FAB and dial-result coupling. Status bar inset applied at root content; dock keeps nav-bar padding.
+- V2: Keypad is normal tab page with circular glass keys, solid green call button, plain backspace glyph, add-contact glass button, paste on long-press, last-dialed on empty call, SIM chooser.
+- V3: Solid suggestion card (not glass) with spring enter/exit and animated content; top T9/contact match + "More Results" row opens Contacts search prefilled. Matching stays off-main-thread via existing T9 index.
+- V4: Favourites/Recents/Contacts screens cleaned; Contacts uses GlasmioSearchBar (54dp) with animated result rows and green highlight.
+- V4b: Bottom bar swaps to glass action bar in selection mode (Recents wired fully; Contacts has basic in-memory fav/share/delete selection; Favourites selection minimal). Top delete control replaced by Select all/Cancel text in Recents.
+- V5: Basic Contact detail (glass call/message/video + info cards, back glass button) and Settings (solid grouped cards, glass toggles/chevrons/back).
+
+## Known gaps / deviations
+- No iOS screenshot image was available in context; layout follows written spec.
+- GlasmioSearchBar used for Contacts; did not fully replicate iOS "expand on tap" nav animation due to library API/time.
+- Contact favourite/delete/share in V4b are partially in-memory/best-effort (no full ContentResolver contact delete pipeline). Recents delete uses call-log delete.
+- "More Results" count shows returned match count, not total contacts count.
+- No back button existed on top-level tabs; back glass button added for Settings/Detail.
+- Material icons dependency was never present.
+- Keystore is outside repo (`dial-signing/release.jks`); release signing config is local/personal.
