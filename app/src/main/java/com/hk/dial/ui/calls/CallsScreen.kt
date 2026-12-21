@@ -133,7 +133,7 @@ fun CallsScreen(
             )
             else -> Box {
                 GlasmioPinnedListPage(
-                    title = if (state.selectionMode) "${state.selectedIds.size} selected" else "Calls",
+                    title = if (state.selectionMode) "${state.selectedIds.size} selected" else "Recents",
                     bottomPadding = DockClearance,
                     showScrollBar = false,
                     listState = listState,
@@ -170,8 +170,8 @@ fun CallsScreen(
                                 },
                             ) { _, close ->
                                 GlasmioMenuItem("Select", { close(); if (groups.isNotEmpty()) viewModel.enterSelection(groups.first()) }, systemName = "checkmark.circle")
-                                GlasmioMenuItem("Block & filter", { close() }, systemName = "hand.raised")
-                                GlasmioMenuItem("Settings", { close() }, systemName = "gearshape")
+                                GlasmioMenuItem("Delete call history", { close(); /* V4b */ }, systemName = "trash", destructive = true)
+                                GlasmioMenuItem("Settings", { close() /* V5 */ }, systemName = "gearshape")
                             }
                         }
                     },
