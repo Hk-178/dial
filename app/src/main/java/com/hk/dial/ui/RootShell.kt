@@ -48,6 +48,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hk.dial.data.contacts.Contact
 import com.hk.dial.ui.calls.CallsScreen
+import com.hk.dial.ui.call.ActiveCall
+import com.hk.dial.ui.call.CallScreen
+import com.hk.dial.ui.call.CallSession
 import com.hk.dial.ui.components.GlassPillBar
 import com.hk.dial.ui.components.GlassPillBarItem
 
@@ -351,6 +354,21 @@ fun RootShell() {
                 ) {
                     shownDetail?.let { d ->
                         ContactDetailScreen(args = d, onBack = { detail = null })
+                    }
+                }
+
+                // In-app call surface: slides up over everything while a call is active.
+                val activeCall = CallSession.active
+                var shownCall by remember { mutableStateOf<ActiveCall?>(null) }
+                LaunchedEffect(activeCall) { if (activeCall != null) shownCall = activeCall }
+                AnimatedVisibility(
+                    visible = activeCall != null,
+                    enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(180)),
+                    exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(140)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    shownCall?.let { call ->
+                        CallScreen(call = call, onEnded = { CallSession.end() })
                     }
                 }
             }

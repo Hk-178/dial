@@ -566,6 +566,7 @@ private fun placeCall(context: Context, number: String) {
     val clean = number.trim()
     if (clean.isBlank()) return
     LastDialed.number = clean
+    com.hk.dial.ui.call.CallSession.begin(clean)
     val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(clean)}"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val started = runCatching { context.startActivity(intent) }.isSuccess

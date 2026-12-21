@@ -16,10 +16,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,8 +58,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.hk.dial.data.contacts.CallWallpaperStore
 import com.hk.dial.data.contacts.ContactEditData
 import com.hk.dial.data.contacts.ContactNameParts
 import com.hk.dial.data.contacts.ContactWriter
@@ -64,6 +69,8 @@ import com.hk.dial.data.contacts.EditableNumber
 import com.hk.dial.theme.DialCoral
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.components.DialText
+import com.hk.dial.ui.components.ImageCropScreen
+import com.hk.dial.ui.components.decodePickedImage
 import com.hk.dial.ui.components.rememberContactPhoto
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -116,6 +123,10 @@ fun ContactEditScreen(
     var pendingPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var pendingPreview by remember { mutableStateOf<ImageBitmap?>(null) }
     var removePhoto by remember { mutableStateOf(false) }
+    var cropSource by remember { mutableStateOf<ImageBitmap?>(null) }
+    var cropForWallpaper by remember { mutableStateOf(false) }
+    var hasWallpaper by remember { mutableStateOf(CallWallpaperStore.has(context, contactId)) }
+    val screenAspect = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.toFloat() }
     val storedPhoto = rememberContactPhoto(if (removePhoto) null else initialPhotoUri)
     val preview = pendingPreview ?: storedPhoto
 
@@ -130,14 +141,20 @@ fun ContactEditScreen(
         }
     }
 
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun openCrop(uri: Uri?, wallpaper: Boolean) {
+        if (uri == null) return
         scope.launch {
-            val encoded = withContext(Dispatchers.IO) { encodeContactPhoto(context, uri) } ?: return@launch
-            pendingPhoto = encoded.first
-            pendingPreview = encoded.second
-            removePhoto = false
+            val decoded = decodePickedImage(context, uri) ?: return@launch
+            cropForWallpaper = wallpaper
+            cropSource = decoded
         }
+    }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        openCrop(uri, wallpaper = false)
+    }
+    val pickWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        openCrop(uri, wallpaper = true)
     }
 
     val pickRingtone = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -182,6 +199,7 @@ fun ContactEditScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -246,6 +264,22 @@ fun ContactEditScreen(
                             pendingPhoto = null
                             pendingPreview = null
                             removePhoto = true
+                        },
+                    )
+                }
+                GlasmioListRow(
+                    title = "Call wallpaper",
+                    subtitle = if (hasWallpaper) "Custom image" else "Uses contact photo",
+                    systemName = "photo",
+                    onClick = { pickWallpaper.launch("image/*") },
+                )
+                if (hasWallpaper) {
+                    GlasmioListRow(
+                        title = "Remove call wallpaper",
+                        systemName = "trash",
+                        onClick = {
+                            CallWallpaperStore.remove(context, contactId)
+                            hasWallpaper = false
                         },
                     )
                 }
@@ -417,6 +451,33 @@ fun ContactEditScreen(
                 )
             }
             Spacer(Modifier.height(40.dp))
+        }
+    }
+
+        AnimatedVisibility(
+            visible = cropSource != null,
+            enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(140)),
+            exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(120)),
+        ) {
+            val source = cropSource
+            if (source != null) {
+                ImageCropScreen(
+                    source = source,
+                    aspectRatio = if (cropForWallpaper) screenAspect else 1f,
+                    onCancel = { cropSource = null },
+                    onDone = { bytes ->
+                        if (cropForWallpaper) {
+                            CallWallpaperStore.save(context, contactId, bytes)
+                            hasWallpaper = true
+                        } else {
+                            pendingPhoto = bytes
+                            pendingPreview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            removePhoto = false
+                        }
+                        cropSource = null
+                    },
+                )
+            }
         }
     }
 }
