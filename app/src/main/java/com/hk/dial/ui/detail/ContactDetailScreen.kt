@@ -558,7 +558,6 @@ private fun NumberAction(icon: String, contentDescription: String, onClick: () -
 
 private fun placeCall(context: Context, number: String) {
     if (number.isBlank()) return
-    com.hk.dial.ui.call.CallSession.begin(number)
     val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }

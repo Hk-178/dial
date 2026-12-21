@@ -11,7 +11,6 @@ fun placeCall(context: Context, number: String, account: PhoneAccountHandle? = n
     val clean = number.trim()
     if (clean.isBlank()) return
     com.hk.dial.ui.calls.LastDialed.number = clean
-    com.hk.dial.ui.call.CallSession.begin(clean)
     val uri = Uri.parse("tel:${Uri.encode(clean)}")
     val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
     val placed = runCatching {

@@ -1,6 +1,9 @@
 package com.hk.dial.ui.settings
 
 import android.content.Context
+import android.app.role.RoleManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,6 +53,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var formatMenuExpanded by remember { mutableStateOf(false) }
     val colors = LocalGlassColors.current
+    val roleManager = remember { context.getSystemService(RoleManager::class.java) }
+    var isDefaultDialer by remember { mutableStateOf(runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)) }
+    val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        isDefaultDialer = runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)
+    }
 
     Column(
         Modifier
@@ -154,6 +162,24 @@ fun SettingsScreen(onBack: () -> Unit) {
                     )
                 }
             }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        DialText("Calling", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        GlasmioGroupedList {
+            GlasmioListRow(
+                title = "Default dialer",
+                subtitle = if (isDefaultDialer) "Dial handles your calls" else "Set Dial as your phone app",
+                systemName = "phone.fill",
+                detail = if (isDefaultDialer) "On" else "Off",
+                showTopSeparator = false,
+                onClick = if (isDefaultDialer) null else ({
+                    val manager = roleManager
+                    if (manager != null) {
+                        runCatching { roleLauncher.launch(manager.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }
+                    }
+                }),
+            )
         }
 
         Spacer(Modifier.height(16.dp))

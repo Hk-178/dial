@@ -4,17 +4,17 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
-import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.media.ToneGenerator
-import android.telecom.TelecomManager
+import android.os.SystemClock
+import android.telecom.Call
+import android.telecom.CallAudioState
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,8 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -69,9 +66,12 @@ import androidx.compose.ui.unit.dp
 import com.hk.dial.data.contacts.CallWallpaperStore
 import com.hk.dial.data.contacts.Contact
 import com.hk.dial.data.contacts.ContactsRepository
+import com.hk.dial.telecom.CallRegistry
+import com.hk.dial.telecom.TelecomCall
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.components.DialText
 import com.hk.dial.ui.components.rememberContactPhoto
+import com.hk.dial.ui.keypad.placeCall
 import com.hk.dial.util.avatarLetter
 import com.hk.dial.util.normalizePhoneNumber
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -86,12 +86,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private val EndCallRed = Color(0xFFFF453A)
+private val AnswerGreen = Color(0xFF34C759)
 
+/** In-call surface driven by the real Telecom calls from [CallRegistry]. */
 @Composable
-fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
+fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val colors = LocalGlassColors.current
-    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
 
     val contact by produceState<Contact?>(null, call.number) {
         value = withContext(Dispatchers.IO) {
@@ -102,8 +103,8 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
             }.getOrNull()
         }
     }
-    val contactId = contact?.id ?: call.contactId
-    val displayName = contact?.name ?: call.name
+    val contactId = contact?.id
+    val displayName = contact?.name ?: call.name ?: call.number
     val photoUri = contact?.photoUri ?: call.photoUri
 
     val wallpaper by produceState<ImageBitmap?>(null, contactId) {
@@ -118,18 +119,23 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
     val background = wallpaper ?: photo
     val hasLargeImage = background != null && background.width >= 512
 
+    val ringing = call.incoming && call.state == Call.STATE_RINGING
+    val held = call.state == Call.STATE_HOLDING
+    val active = call.state == Call.STATE_ACTIVE
     var elapsed by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(call.state) {
+        if (call.state != Call.STATE_ACTIVE) return@LaunchedEffect
+        val start = SystemClock.elapsedRealtime()
         while (true) {
-            delay(1000)
-            elapsed++
+            elapsed = ((SystemClock.elapsedRealtime() - start) / 1000).toInt()
+            delay(500)
         }
     }
 
-    var muted by remember { mutableStateOf(audio?.isMicrophoneMute == true) }
-    var speaker by remember { mutableStateOf(audio?.isSpeakerphoneOn == true) }
-    var held by remember { mutableStateOf(false) }
+    val muted = CallRegistry.muted
+    val speaker = CallRegistry.audioRoute == CallAudioState.ROUTE_SPEAKER
     var keypadOpen by remember { mutableStateOf(false) }
+    var newCallMode by remember { mutableStateOf(false) }
     var entered by remember { mutableStateOf("") }
     var recording by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
@@ -144,45 +150,13 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
         }
     }
 
-    fun playTone(digit: Char) {
+    fun pressDigit(digit: Char) {
         entered += digit
-        val code = when (digit) {
-            '1' -> ToneGenerator.TONE_DTMF_1
-            '2' -> ToneGenerator.TONE_DTMF_2
-            '3' -> ToneGenerator.TONE_DTMF_3
-            '4' -> ToneGenerator.TONE_DTMF_4
-            '5' -> ToneGenerator.TONE_DTMF_5
-            '6' -> ToneGenerator.TONE_DTMF_6
-            '7' -> ToneGenerator.TONE_DTMF_7
-            '8' -> ToneGenerator.TONE_DTMF_8
-            '9' -> ToneGenerator.TONE_DTMF_9
-            '0' -> ToneGenerator.TONE_DTMF_0
-            '*' -> ToneGenerator.TONE_DTMF_S
-            else -> ToneGenerator.TONE_DTMF_P
+        if (newCallMode) {
+            runCatching { tone?.startTone(dtmfTone(digit), 90) }
+        } else {
+            CallRegistry.playDtmf(call.call, digit)
         }
-        runCatching { tone?.startTone(code, 120) }
-    }
-
-    fun toggleMute() {
-        val next = !muted
-        runCatching { audio?.isMicrophoneMute = next }
-        muted = next
-    }
-
-    fun toggleSpeaker() {
-        val next = !speaker
-        runCatching {
-            if (next) {
-                val target = audio?.availableCommunicationDevices
-                    ?.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                if (target != null) audio.setCommunicationDevice(target)
-            } else {
-                audio?.clearCommunicationDevice()
-            }
-        }
-        @Suppress("DEPRECATION")
-        runCatching { audio?.isSpeakerphoneOn = next }
-        speaker = next
     }
 
     fun stopRecording() {
@@ -218,13 +192,7 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
         else Toast.makeText(context, "Microphone permission is needed", Toast.LENGTH_SHORT).show()
     }
 
-    fun endCall() {
-        stopRecording()
-        runCatching { context.getSystemService(TelecomManager::class.java)?.endCall() }
-        onEnded()
-    }
-
-    BackHandler { onEnded() }
+    BackHandler(enabled = true) { onDismiss() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (hasLargeImage) {
@@ -238,7 +206,7 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
                     .graphicsLayer {
                         if (layerSize.width > 0 && layerSize.height > 0) {
                             renderEffect = createProgressiveBackdropBlurRenderEffect(
-                                size = Size(layerSize.width.toFloat(), layerSize.height.toFloat()),
+                                size = androidx.compose.ui.geometry.Size(layerSize.width.toFloat(), layerSize.height.toFloat()),
                                 maxRadius = 22.dp.toPx(),
                                 startYFraction = 0.62f,
                                 endYFraction = 1f,
@@ -268,7 +236,12 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             DialText(
-                text = if (call.outgoing) "Ongoing call" else "Incoming call",
+                text = when {
+                    ringing -> "Incoming call"
+                    call.state == Call.STATE_DIALING || call.state == Call.STATE_CONNECTING -> "Calling…"
+                    held -> "On hold"
+                    else -> "Ongoing call"
+                },
                 style = IosTypography.title3,
                 color = colors.content,
                 fontWeight = FontWeight.Medium,
@@ -295,14 +268,14 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(4.dp))
-            DialText(text = call.number, style = IosTypography.subheadline, color = colors.secondaryContent)
-            Spacer(Modifier.height(6.dp))
-            DialText(
-                text = if (held) "On hold" else formatElapsed(elapsed),
-                style = IosTypography.footnote,
-                color = colors.secondaryContent,
-            )
+            if (call.number.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                DialText(text = call.number, style = IosTypography.subheadline, color = colors.secondaryContent)
+            }
+            if (active && !ringing) {
+                Spacer(Modifier.height(6.dp))
+                DialText(text = formatElapsed(elapsed), style = IosTypography.footnote, color = colors.secondaryContent)
+            }
         }
 
         Column(
@@ -312,45 +285,97 @@ fun CallScreen(call: ActiveCall, onEnded: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(bottom = 18.dp),
         ) {
-            AnimatedVisibility(
-                visible = keypadOpen,
-                enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) { it } + fadeIn(tween(140)),
-                exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 400f)) { it } + fadeOut(tween(120)),
-            ) {
-                DtmfPad(entered = entered, onDigit = ::playTone)
+            if (keypadOpen) {
+                AnimatedVisibility(
+                    visible = keypadOpen,
+                    enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) { it } + fadeIn(tween(140)),
+                    exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 400f)) { it } + fadeOut(tween(120)),
+                ) {
+                    DtmfPad(
+                        entered = entered,
+                        callLabel = if (newCallMode) "Call" else null,
+                        onDigit = ::pressDigit,
+                        onCall = {
+                            if (entered.isNotBlank()) placeCall(context, entered)
+                            keypadOpen = false
+                            entered = ""
+                        },
+                    )
+                }
             }
 
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                CallControl("mic.slash.fill", "Mute", active = muted) { toggleMute() }
-                CallControl("circle.grid.3x3.fill", "Keypad", active = keypadOpen) { keypadOpen = !keypadOpen }
-                CallControl("speaker.wave.2.fill", "Speaker", active = speaker) { toggleSpeaker() }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                CallControl("person.badge.plus", "Add call") { keypadOpen = true }
-                CallControl("pause.fill", "Hold", active = held) { held = !held }
-                CallControl("record.circle", "Record", active = recording) {
-                    if (recording) {
-                        stopRecording()
-                    } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        startRecording()
-                    } else {
-                        recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+            if (ringing) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Box(
+                        Modifier.size(76.dp).clip(CircleShape).background(EndCallRed).clickable {
+                            CallRegistry.decline(call.call)
+                            onDismiss()
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SfIcon("phone.down.fill", contentDescription = "Decline", size = 32.dp, tint = Color.White)
+                    }
+                    Box(
+                        Modifier.size(76.dp).clip(CircleShape).background(AnswerGreen).clickable {
+                            CallRegistry.answer(call.call)
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SfIcon("phone.fill", contentDescription = "Answer", size = 32.dp, tint = Color.White)
                     }
                 }
-            }
-            Spacer(Modifier.height(22.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(EndCallRed)
-                        .clickable { endCall() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SfIcon("phone.down.fill", contentDescription = "End call", size = 32.dp, tint = Color.White)
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    CallControl("mic.slash.fill", "Mute", active = muted) { CallRegistry.mute(!muted) }
+                    CallControl("circle.grid.3x3.fill", "Keypad", active = keypadOpen) {
+                        keypadOpen = !keypadOpen
+                        if (!keypadOpen) {
+                            entered = ""
+                            newCallMode = false
+                        }
+                    }
+                    CallControl("speaker.wave.2.fill", "Speaker", active = speaker) {
+                        CallRegistry.setSpeaker(!speaker)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    val other = CallRegistry.calls.firstOrNull { it.call !== call.call && it.state != Call.STATE_DISCONNECTED }
+                    if (other != null) {
+                        CallControl("arrow.triangle.merge", "Merge") {
+                            CallRegistry.merge(call.call, other.call)
+                        }
+                    } else {
+                        CallControl("person.badge.plus", "Add call") {
+                            keypadOpen = true
+                            newCallMode = true
+                            entered = ""
+                        }
+                    }
+                    CallControl("pause.fill", "Hold", active = held) { CallRegistry.toggleHold(call.call) }
+                    CallControl("record.circle", "Record", active = recording) {
+                        if (recording) {
+                            stopRecording()
+                        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            startRecording()
+                        } else {
+                            recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(76.dp).clip(CircleShape).background(EndCallRed).clickable {
+                            stopRecording()
+                            CallRegistry.end(call.call)
+                            onDismiss()
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SfIcon("phone.down.fill", contentDescription = "End call", size = 32.dp, tint = Color.White)
+                    }
                 }
             }
         }
@@ -370,7 +395,12 @@ private fun CallControl(icon: String, label: String, active: Boolean = false, on
 }
 
 @Composable
-private fun DtmfPad(entered: String, onDigit: (Char) -> Unit) {
+private fun DtmfPad(
+    entered: String,
+    callLabel: String?,
+    onDigit: (Char) -> Unit,
+    onCall: () -> Unit,
+) {
     val colors = LocalGlassColors.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         DialText(
@@ -397,7 +427,33 @@ private fun DtmfPad(entered: String, onDigit: (Char) -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
         }
+        if (callLabel != null) {
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(DialGreen).clickable { onCall() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SfIcon("phone.fill", contentDescription = callLabel, size = 28.dp, tint = Color.White)
+                }
+            }
+        }
     }
+}
+
+private fun dtmfTone(digit: Char): Int = when (digit) {
+    '1' -> ToneGenerator.TONE_DTMF_1
+    '2' -> ToneGenerator.TONE_DTMF_2
+    '3' -> ToneGenerator.TONE_DTMF_3
+    '4' -> ToneGenerator.TONE_DTMF_4
+    '5' -> ToneGenerator.TONE_DTMF_5
+    '6' -> ToneGenerator.TONE_DTMF_6
+    '7' -> ToneGenerator.TONE_DTMF_7
+    '8' -> ToneGenerator.TONE_DTMF_8
+    '9' -> ToneGenerator.TONE_DTMF_9
+    '0' -> ToneGenerator.TONE_DTMF_0
+    '*' -> ToneGenerator.TONE_DTMF_S
+    else -> ToneGenerator.TONE_DTMF_P
 }
 
 private fun formatElapsed(seconds: Int): String {

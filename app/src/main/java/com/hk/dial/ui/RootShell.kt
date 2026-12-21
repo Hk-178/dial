@@ -48,9 +48,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hk.dial.data.contacts.Contact
 import com.hk.dial.ui.calls.CallsScreen
-import com.hk.dial.ui.call.ActiveCall
+import com.hk.dial.telecom.CallRegistry
+import com.hk.dial.telecom.TelecomCall
 import com.hk.dial.ui.call.CallScreen
-import com.hk.dial.ui.call.CallSession
 import com.hk.dial.ui.components.GlassPillBar
 import com.hk.dial.ui.components.GlassPillBarItem
 
@@ -357,9 +357,9 @@ fun RootShell() {
                     }
                 }
 
-                // In-app call surface: slides up over everything while a call is active.
-                val activeCall = CallSession.active
-                var shownCall by remember { mutableStateOf<ActiveCall?>(null) }
+                // In-call surface, driven by Telecom only while Dial is the default dialer.
+                val activeCall = CallRegistry.calls.firstOrNull { it.state != android.telecom.Call.STATE_DISCONNECTED }
+                var shownCall by remember { mutableStateOf<TelecomCall?>(null) }
                 LaunchedEffect(activeCall) { if (activeCall != null) shownCall = activeCall }
                 AnimatedVisibility(
                     visible = activeCall != null,
@@ -368,7 +368,7 @@ fun RootShell() {
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     shownCall?.let { call ->
-                        CallScreen(call = call, onEnded = { CallSession.end() })
+                        CallScreen(call = call, onDismiss = {})
                     }
                 }
             }
