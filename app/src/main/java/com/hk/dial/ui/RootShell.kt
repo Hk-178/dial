@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,9 @@ import com.hk.dial.ui.components.GlassPillBarItem
 import com.hk.dial.ui.contacts.ContactsScreen
 import com.hk.dial.ui.favourites.FavouritesScreen
 import com.hk.dial.ui.keypad.KeypadScreen
+import com.hk.dial.ui.settings.SettingsScreen
+import com.hk.dial.ui.detail.ContactDetailArgs
+import com.hk.dial.ui.detail.ContactDetailScreen
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
@@ -67,6 +71,8 @@ fun RootShell() {
     var tab by rememberSaveable { mutableStateOf(initial) }
     var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
     var selection by remember { mutableStateOf(SelectionBarState()) }
+    var showSettings by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<ContactDetailArgs?>(null) }
     val contentBackdrop = rememberLayerBackdrop()
 
     fun selectTab(next: DialTab) {
@@ -103,8 +109,8 @@ fun RootShell() {
                         label = "rootTab",
                     ) { current ->
                         when (current) {
-                            DialTab.Favourites -> FavouritesScreen(onSelectionChanged = { selection = it })
-                            DialTab.Recents -> CallsScreen(onSelectionChanged = { selection = it })
+                            DialTab.Favourites -> FavouritesScreen(onSelectionChanged = { selection = it }, onOpenContact = { n, num, p -> detail = ContactDetailArgs(n, num, p) })
+                            DialTab.Recents -> CallsScreen(onSelectionChanged = { selection = it }, onOpenSettings = { showSettings = true }, onOpenContact = { n, num, p -> detail = ContactDetailArgs(n, num, p) })
                             DialTab.Contacts -> ContactsScreen(
                                 prefillQuery = contactsSearchPrefill,
                                 onPrefillConsumed = { contactsSearchPrefill = null },
@@ -164,6 +170,16 @@ fun RootShell() {
                             itemWidth = 72.dp,
                         )
                     }
+                }
+
+                if (showSettings) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsScreen(onBack = { showSettings = false })
+                    }
+                }
+                val d = detail
+                if (d != null) {
+                    ContactDetailScreen(args = d, onBack = { detail = null })
                 }
             }
         },

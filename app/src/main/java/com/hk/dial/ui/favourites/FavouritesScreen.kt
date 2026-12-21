@@ -38,7 +38,10 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 
 @Composable
-fun FavouritesScreen(onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> Unit = {}) {
+fun FavouritesScreen(
+    onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> Unit = {},
+    onOpenContact: (name: String, number: String, photoUri: String?) -> Unit = { _, _, _ -> },
+) {
     val context = LocalContext.current
     var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
     val listState = rememberLazyListState()
@@ -86,7 +89,7 @@ fun FavouritesScreen(onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> U
                         Text(contact.name, style = IosTypography.body, color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(contact.numbers.firstOrNull().orEmpty(), style = IosTypography.subheadline, color = colors.secondaryContent, maxLines = 1)
                     }
-                    GlasmioIconButton(onClick = { /* V5 contact detail */ }, size = 32.dp) {
+                    GlasmioIconButton(onClick = { onOpenContact(contact.name, contact.numbers.firstOrNull().orEmpty(), contact.photoUri) }, size = 32.dp) {
                         SfIcon("info.circle", contentDescription = "Contact details", size = 20.dp, tint = colors.secondaryContent)
                     }
                 }

@@ -85,6 +85,8 @@ fun CallsScreen(
     onDialInfo: (T9Match) -> Unit = {},
     onNoMatchAction: (String) -> Unit = {},
     onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenContact: (name: String, number: String, photoUri: String?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val viewModel = remember { CallsViewModel(context) }
@@ -184,7 +186,7 @@ fun CallsScreen(
                             ) { _, close ->
                                 GlasmioMenuItem("Select", { close(); if (groups.isNotEmpty()) viewModel.enterSelection(groups.first()) }, systemName = "checkmark.circle")
                                 GlasmioMenuItem("Delete call history", { close(); /* V4b */ }, systemName = "trash", destructive = true)
-                                GlasmioMenuItem("Settings", { close() /* V5 */ }, systemName = "gearshape")
+                                GlasmioMenuItem("Settings", { close(); onOpenSettings() }, systemName = "gearshape")
                             }
                         }
                     },
@@ -216,7 +218,7 @@ fun CallsScreen(
                                             if (!state.selectionMode) viewModel.enterSelection(group)
                                             else viewModel.toggleSelection(group)
                                         },
-                                        onInfoClick = { /* Contact detail is M5 */ },
+                                        onInfoClick = { onOpenContact(group.name ?: group.number, group.number, group.photoUri) },
                                     )
                                     if (index < groups.lastIndex) {
                                         Row(Modifier.fillMaxWidth()) {
