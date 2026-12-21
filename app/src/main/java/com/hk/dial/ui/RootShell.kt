@@ -48,6 +48,7 @@ fun RootShell() {
         runCatching { DialTab.valueOf(name ?: DialTab.Keypad.name) }.getOrDefault(DialTab.Keypad)
     }
     var tab by rememberSaveable { mutableStateOf(initial) }
+    var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
     val contentBackdrop = rememberLayerBackdrop()
 
     fun selectTab(next: DialTab) {
@@ -85,8 +86,16 @@ fun RootShell() {
                         when (current) {
                             DialTab.Favourites -> FavouritesScreen()
                             DialTab.Recents -> CallsScreen()
-                            DialTab.Contacts -> ContactsScreen()
-                            DialTab.Keypad -> KeypadScreen()
+                            DialTab.Contacts -> ContactsScreen(
+                                prefillQuery = contactsSearchPrefill,
+                                onPrefillConsumed = { contactsSearchPrefill = null },
+                            )
+                            DialTab.Keypad -> KeypadScreen(
+                                onOpenContactsSearch = { query ->
+                                    contactsSearchPrefill = query
+                                    selectTab(DialTab.Contacts)
+                                },
+                            )
                         }
                     }
                 }

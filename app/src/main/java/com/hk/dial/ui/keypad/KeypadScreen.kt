@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -332,8 +333,8 @@ private fun SuggestionCard(
     val colors = LocalGlassColors.current
     AnimatedVisibility(
         visible = number.isNotEmpty(),
-        enter = fadeIn(tween(180)) + androidx.compose.animation.slideInVertically(initialOffsetY = { -12 }),
-        exit = fadeOut(tween(120)),
+        enter = fadeIn(tween(180)) + slideInVertically(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 420f), initialOffsetY = { -24 }) + scaleIn(initialScale = 0.96f),
+        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.98f),
     ) {
         Column(
             modifier = Modifier
@@ -341,24 +342,43 @@ private fun SuggestionCard(
                 .padding(top = 8.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xFF1C1C1E))
+                .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 380f))
                 .padding(vertical = 6.dp),
         ) {
             val top = matches.firstOrNull()
-            if (top != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPick(top) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ContactAvatar(name = top.contact.name, number = top.number, photoUri = top.contact.photoUri, size = 36.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(top.contact.name, style = IosTypography.body, color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(top.number, style = IosTypography.footnote, color = colors.secondaryContent, maxLines = 1)
+            AnimatedContent(targetState = top?.contact?.id to top?.number, label = "suggestionTop") { _ ->
+                if (top != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(top) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ContactAvatar(name = top.contact.name, number = top.number, photoUri = top.contact.photoUri, size = 36.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(top.contact.name, style = IosTypography.body, color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(top.number, style = IosTypography.footnote, color = colors.secondaryContent, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onAdd)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                            SfIcon("person.badge.plus", contentDescription = null, size = 18.dp, tint = colors.secondaryContent)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Add to contacts", style = IosTypography.body, color = colors.content)
                     }
                 }
+            }
+            if (top != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -370,21 +390,7 @@ private fun SuggestionCard(
                         SfIcon("magnifyingglass", contentDescription = null, size = 18.dp, tint = colors.secondaryContent)
                     }
                     Spacer(Modifier.width(12.dp))
-                    Text("More results", style = IosTypography.body, color = colors.content)
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onAdd)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        SfIcon("person.badge.plus", contentDescription = null, size = 18.dp, tint = colors.secondaryContent)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text("Add to contacts", style = IosTypography.body, color = colors.content)
+                    Text("${matches.size} More Results", style = IosTypography.body, color = colors.content)
                 }
             }
         }
