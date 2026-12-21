@@ -27,7 +27,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Text
+import com.hk.dial.ui.components.DialText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -152,28 +152,15 @@ fun CallsScreen(
                     listState = listState,
                     actions = {
                         if (state.selectionMode) {
-                            androidx.compose.material3.TextButton(onClick = {
-                                // select all visible groups
+                            Text("Select all", color = LocalGlassColors.current.content, modifier = Modifier.clickable {
                                 groups.forEach { if (it.key !in state.selectedIds) viewModel.toggleSelection(it) }
                                 if (state.selectedIds.isEmpty()) groups.firstOrNull()?.let { viewModel.enterSelection(it) }
-                            }) { Text("Select all", color = LocalGlassColors.current.content) }
-                            androidx.compose.material3.TextButton(onClick = {
+                            }.padding(horizontal = 8.dp, vertical = 8.dp))
+                            Text("Cancel", color = LocalGlassColors.current.content, modifier = Modifier.clickable {
                                 viewModel.clearSelection()
                                 onSelectionChanged(com.hk.dial.ui.SelectionBarState())
-                            }) { Text("Cancel", color = LocalGlassColors.current.content) }
+                            }.padding(horizontal = 8.dp, vertical = 8.dp))
                         } else {
-                            GlasmioSegmentedControl(
-                                items = listOf(false to "All", true to "Missed"),
-                                selected = state.missedOnly,
-                                onSelected = { viewModel.setMissedOnly(it) },
-                                modifier = Modifier.width(150.dp),
-                                height = 34.dp,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            GlasmioIconButton(onClick = { searchPageOpen = true }) {
-                                SfIcon("magnifyingglass", contentDescription = "Search contacts", size = 18.dp)
-                            }
-                            Spacer(Modifier.width(6.dp))
                             GlasmioMenu(
                                 expanded = menuOpen,
                                 onExpandedChange = { menuOpen = it },
@@ -191,6 +178,19 @@ fun CallsScreen(
                         }
                     },
                 ) {
+                    if (!state.selectionMode) {
+                        item(key = "filter") {
+                            Box(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                                GlasmioSegmentedControl(
+                                    items = listOf(false to "All", true to "Missed"),
+                                    selected = state.missedOnly,
+                                    onSelected = { viewModel.setMissedOnly(it) },
+                                    modifier = Modifier.width(170.dp),
+                                    height = 34.dp,
+                                )
+                            }
+                        }
+                    }
                     when {
                         groups.isEmpty() && !state.loading -> {
                             item(key = "empty") {

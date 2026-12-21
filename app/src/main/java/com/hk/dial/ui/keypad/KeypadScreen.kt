@@ -33,7 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import com.hk.dial.ui.components.DialText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -155,16 +155,18 @@ fun KeypadScreen(
                 )
             }
 
-            // Suggestion card slot (V3). Keep stable height behavior minimal for now.
-            SuggestionCard(
-                number = state.number,
-                matches = state.matches,
-                onPick = { viewModel.setNumber(it.number) },
-                onMore = { onOpenContactsSearch(state.number) },
-                onAdd = { openNewContact(context, state.number) },
-            )
+            // Reserved space so keypad keys never move while typing (Amendment D).
+            Box(modifier = Modifier.fillMaxWidth().height(150.dp)) {
+                SuggestionCard(
+                    number = state.number,
+                    matches = state.matches,
+                    onPick = { viewModel.setNumber(it.number) },
+                    onMore = { onOpenContactsSearch(state.number) },
+                    onAdd = { openNewContact(context, state.number) },
+                )
+            }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(12.dp))
 
             keypadRows.forEachIndexed { index, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(KeyGapH), verticalAlignment = Alignment.CenterVertically) {

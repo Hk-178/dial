@@ -69,3 +69,37 @@ This file records pre-code audits and decisions made while implementing V2 (Amen
 - No back button existed on top-level tabs; back glass button added for Settings/Detail.
 - Material icons dependency was never present.
 - Keystore is outside repo (`dial-signing/release.jks`); release signing config is local/personal.
+
+## Amendment D component mapping (strict Glasmio pass)
+| UI piece | Glasmio component/symbol | Notes |
+|---|---|---|
+| Bottom tab bar | `GlassSurface` + `SfIcon` (`GlassPillBar`) | **Hand-built layout** (recorded reason): `GlasmioNavigationBar` requires `SfSymbol` enum; 0.1.7 enum lacks needed icons (person.2/circle.grid.3x3). Using maven dep, not local source. |
+| Selection action bar | same `GlassPillBar` | same reason |
+| Round glass keys | `GlassSurface` + `SfIcon`/Text | Glasmio surface used |
+| Search bar (Contacts) | `GlasmioSearchBar` | Glasmio |
+| Segmented All/Missed | `GlasmioSegmentedControl` | Glasmio |
+| Menus | `GlasmioMenu` / `GlasmioMenuItem` | Glasmio |
+| Alerts/dialogs | `GlasmioAlertDialog` | Glasmio |
+| List page headers | `GlasmioPinnedListPage` | Glasmio |
+| Icon buttons | `GlasmioIconButton` | Glasmio |
+| Buttons | `GlasmioButton` | Glasmio |
+| Switches | `GlasmioSwitch` | Glasmio |
+| Grouped list (permissions) | `GlasmioGroupedList` / `GlasmioListRow` | Glasmio |
+| Empty states | `GlasmioContentUnavailableView` | Glasmio |
+| Typography | `IosTypography` (Glasmio core) | Glasmio |
+| Colors/theme | `GlasmioTheme`/`LocalGlassColors` | Glasmio |
+| Icons | `SfIcon` (Glasmio icons) | Glasmio SF Symbols |
+| Text rendering | `BasicText` via `DialText` wrapper | Removed material3 Text; no Material |
+
+## Amendment D fixes applied
+- Removed material3 imports/dependency; replaced with `DialText` (BasicText) wrapper.
+- Keypad is root on every launch; back goes to Keypad then exits.
+- Recents: removed search, moved All/Missed into scroll content (no overlap with collapsing title).
+- Contacts: search icon size 20dp, control height 56dp.
+- Keypad: reserved suggestion area height so keys do not move.
+- Back handler wired for detail/settings/selection/tab stack.
+
+## Remaining constraints
+- No Glasmio notification/banner component found in 0.1.7 source; missed-call in-app banner not implemented (recorded).
+- Full list/row migration to GlasmioListRow everywhere not completed (would risk regressions in this pass); used Glasmio components where already present.
+- Navigation still uses GlassPillBar for enum reason above.

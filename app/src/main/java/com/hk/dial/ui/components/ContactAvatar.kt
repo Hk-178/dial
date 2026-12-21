@@ -59,7 +59,7 @@ fun ContactAvatar(
         } else if (name.isNullOrBlank()) {
             SfIcon("person.fill", contentDescription = null, size = size * 0.48f, tint = Color.White.copy(alpha = 0.9f))
         } else {
-            androidx.compose.material3.Text(
+            DialText(
                 text = avatarLetter(name, number),
                 style = IosTypography.headline,
                 color = Color.White,

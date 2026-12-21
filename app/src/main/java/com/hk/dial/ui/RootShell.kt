@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -63,12 +64,7 @@ private const val KEY_LAST_TAB = "last_tab"
 @Composable
 fun RootShell() {
     val context = LocalContext.current
-    val initial = remember {
-        val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_LAST_TAB, DialTab.Keypad.name)
-        runCatching { DialTab.valueOf(name ?: DialTab.Keypad.name) }.getOrDefault(DialTab.Keypad)
-    }
-    var tab by rememberSaveable { mutableStateOf(initial) }
+    var tab by rememberSaveable { mutableStateOf(DialTab.Keypad) }
     var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
     var selection by remember { mutableStateOf(SelectionBarState()) }
     var showSettings by remember { mutableStateOf(false) }
@@ -80,6 +76,15 @@ fun RootShell() {
         tab = next
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_LAST_TAB, next.name).apply()
+    }
+
+    BackHandler(enabled = detail != null || showSettings || selection.active || tab != DialTab.Keypad) {
+        when {
+            detail != null -> detail = null
+            showSettings -> showSettings = false
+            selection.active -> { selection = SelectionBarState() }
+            tab != DialTab.Keypad -> tab = DialTab.Keypad
+        }
     }
 
     val tabItems = remember(tab) {

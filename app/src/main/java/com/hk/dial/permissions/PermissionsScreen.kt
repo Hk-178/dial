@@ -16,10 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.hk.dial.ui.components.DialText as Text
+import io.github.neoruaa.glasmio.ui.GlasmioButton
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,25 +104,22 @@ fun PermissionsScreen(state: DialPermissionsState) {
             color = colors.secondaryContent,
             modifier = Modifier.padding(bottom = 10.dp),
         )
-        Button(
+        GlasmioButton(
             onClick = state.request,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DialGreen,
-                contentColor = Color.White,
-            ),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            emphasis = io.github.neoruaa.glasmio.glass.GlassEmphasis.Prominent,
+            navigationSurfaceColor = DialGreen,
         ) {
-            Text("Grant permissions", style = IosTypography.headline)
+            Text("Grant permissions", style = IosTypography.headline, color = Color.White)
         }
-        TextButton(
-            onClick = state.openSettings,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Open app settings", color = colors.secondaryContent)
-        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Open app settings",
+            color = colors.secondaryContent,
+            modifier = Modifier.fillMaxWidth().clickable(onClick = state.openSettings).padding(vertical = 12.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            style = IosTypography.body,
+        )
         Spacer(Modifier.height(8.dp))
     }
 }
