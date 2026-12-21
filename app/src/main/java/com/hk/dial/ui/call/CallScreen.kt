@@ -611,20 +611,8 @@ private fun DtmfPad(
             Spacer(Modifier.height(6.dp))
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.align(Alignment.CenterStart)) {
-                GlassSurface(modifier = Modifier.size(54.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onBackspace) {
-                    SfIcon("delete.left", contentDescription = "Backspace", size = 24.dp, tint = colors.content)
-                }
-            }
-            RoundCallButton(
-                symbol = "phone.down.fill",
-                label = "End call",
-                color = EndCallRed,
-                size = 76.dp,
-                onClick = onEndCall,
-            )
             if (addCallMode) {
-                Box(Modifier.align(Alignment.CenterEnd)) {
+                Box(Modifier.align(Alignment.CenterStart)) {
                     GlassSurface(
                         modifier = Modifier.size(64.dp),
                         shape = CircleShape,
@@ -633,6 +621,20 @@ private fun DtmfPad(
                     ) {
                         SfIcon("phone.fill", contentDescription = "Call", size = 28.dp, tint = Color.White)
                     }
+                }
+            } else {
+                Spacer(Modifier.size(54.dp))
+            }
+            RoundCallButton(
+                symbol = "phone.down.fill",
+                label = "End call",
+                color = EndCallRed,
+                size = 76.dp,
+                onClick = onEndCall,
+            )
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                GlassSurface(modifier = Modifier.size(54.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onBackspace) {
+                    SfIcon("delete.left", contentDescription = "Backspace", size = 24.dp, tint = colors.content)
                 }
             }
         }

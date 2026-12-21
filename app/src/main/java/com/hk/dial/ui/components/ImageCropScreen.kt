@@ -9,20 +9,20 @@ import android.graphics.RectF
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,8 +49,7 @@ import com.hk.dial.theme.DialGreen
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
-import io.github.neoruaa.glasmio.glass.GlassSurface
-import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -72,8 +71,8 @@ suspend fun decodePickedImage(context: Context, uri: Uri, maxEdge: Int = 2048): 
 }
 
 /**
- * Two-finger pan + pinch zoom over a fixed crop window. Done rasterizes exactly
- * what is visible in the window to a JPEG.
+ * Two-finger pan + pinch zoom inside a framed crop box. Save rasterizes exactly
+ * what is visible in the frame to a JPEG.
  */
 @Composable
 fun ImageCropScreen(
@@ -105,71 +104,105 @@ fun ImageCropScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            GlassSurface(
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                emphasis = GlassEmphasis.Regular,
-                onClick = onCancel,
-            ) {
-                SfIcon("xmark", contentDescription = "Cancel", size = 18.dp, tint = colors.content)
-            }
-            Spacer(Modifier.weight(1f))
             DialText(title, style = IosTypography.headline, color = colors.content)
-            Spacer(Modifier.weight(1f))
+            DialText(
+                "Drag to move · Pinch to zoom",
+                style = IosTypography.footnote,
+                color = colors.secondaryContent,
+            )
+        }
+
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            val cropWidth = minOf(maxWidth, maxHeight * aspectRatio)
+            val cropHeight = cropWidth / aspectRatio
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(DialGreen)
-                    .clickable { onDone(renderCrop(source, viewport, scale, offset, aspectRatio)) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .size(width = cropWidth, height = cropHeight)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF0B0B0B))
+                    .border(1.dp, colors.container, RoundedCornerShape(24.dp))
+                    .onSizeChanged { viewport = it }
+                    .clipToBounds()
+                    .pointerInput(source) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 8f)
+                            val k = nextScale / scale
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            val focal = centroid - center
+                            val candidate = focal * (1 - k) + offset * k + pan
+                            scale = nextScale
+                            offset = clampOffset(candidate, nextScale)
+                        }
+                    },
             ) {
-                DialText("Done", style = IosTypography.body, color = Color.White)
+                Canvas(Modifier.fillMaxSize()) {
+                    if (viewport.width == 0) return@Canvas
+                    val base = maxOf(size.width / source.width.toFloat(), size.height / source.height.toFloat())
+                    val finalScale = base * scale
+                    val width = source.width * finalScale
+                    val height = source.height * finalScale
+                    drawImage(
+                        image = source,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(source.width, source.height),
+                        dstOffset = IntOffset(
+                            (size.width / 2f + offset.x - width / 2f).roundToInt(),
+                            (size.height / 2f + offset.y - height / 2f).roundToInt(),
+                        ),
+                        dstSize = IntSize(width.roundToInt(), height.roundToInt()),
+                    )
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    DialText(
+                        "Drag to move · Pinch to zoom",
+                        style = IosTypography.caption2,
+                        color = Color.White.copy(alpha = 0.9f),
+                    )
+                }
             }
         }
 
-        Spacer(Modifier.weight(1f))
-        Box(
+        Row(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(aspectRatio)
-                .onSizeChanged { viewport = it }
-                .clipToBounds()
-                .background(Color(0xFF111111))
-                .pointerInput(source) {
-                    detectTransformGestures { centroid, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 8f)
-                        val k = nextScale / scale
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val focal = centroid - center
-                        val candidate = focal * (1 - k) + offset * k + pan
-                        scale = nextScale
-                        offset = clampOffset(candidate, nextScale)
-                    }
-                },
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                if (viewport.width == 0) return@Canvas
-                val base = maxOf(size.width / source.width.toFloat(), size.height / source.height.toFloat())
-                val finalScale = base * scale
-                val width = source.width * finalScale
-                val height = source.height * finalScale
-                drawImage(
-                    image = source,
-                    srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(source.width, source.height),
-                    dstOffset = IntOffset(
-                        (size.width / 2f + offset.x - width / 2f).roundToInt(),
-                        (size.height / 2f + offset.y - height / 2f).roundToInt(),
-                    ),
-                    dstSize = IntSize(width.roundToInt(), height.roundToInt()),
-                )
+            GlasmioButton(
+                onClick = onCancel,
+                modifier = Modifier.weight(1f).height(52.dp),
+                emphasis = GlassEmphasis.Regular,
+            ) {
+                DialText("Cancel", style = IosTypography.headline, color = colors.content)
+            }
+            GlasmioButton(
+                onClick = { onDone(renderCrop(source, viewport, scale, offset, aspectRatio)) },
+                modifier = Modifier.weight(1f).height(52.dp),
+                emphasis = GlassEmphasis.Prominent,
+                navigationSurfaceColor = DialGreen,
+            ) {
+                DialText("Save", style = IosTypography.headline, color = Color.White)
             }
         }
-        Spacer(Modifier.weight(1f))
     }
 }
 
