@@ -16,6 +16,12 @@
   <img src="https://img.shields.io/badge/UI-Glasmio-black" alt="Glasmio UI" />
 </p>
 
+<p align="center">
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=dial">
+    <img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" />
+  </a>
+</p>
+
 
 
 
