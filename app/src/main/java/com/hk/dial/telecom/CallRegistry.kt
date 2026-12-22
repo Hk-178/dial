@@ -2,6 +2,7 @@ package com.hk.dial.telecom
 
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.DisconnectCause
 import android.telecom.InCallService
 import android.telecom.VideoProfile
 import android.util.Log
@@ -239,9 +240,34 @@ object CallRegistry {
         if (!seenRinging.contains(call) || answeredCalls.contains(call)) return
         val state = call.state
         if (state != Call.STATE_DISCONNECTED && state != Call.STATE_DISCONNECTING) return
+        val cause = try {
+            call.details?.disconnectCause?.code
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not read the disconnect cause", t)
+            null
+        }
+        if (!isMissedDisconnectCause(cause)) {
+            Log.i(TAG, "Not classifying as missed: disconnect cause $cause")
+            return
+        }
         val context = service?.applicationContext ?: return
         if (!missedNotified.add(call)) return
         CallNotifications.showMissed(context, snapshot.number, snapshot.name)
+    }
+
+    /**
+     * A ringing incoming call that ends is only "missed" when the remote side gave up
+     * (missed/canceled/busy) - not when it was rejected, blocked, pulled or answered elsewhere.
+     */
+    private fun isMissedDisconnectCause(code: Int?): Boolean = when (code) {
+        null -> true
+        DisconnectCause.REJECTED,
+        DisconnectCause.ANSWERED_ELSEWHERE,
+        DisconnectCause.CALL_PULLED,
+        DisconnectCause.RESTRICTED,
+        DisconnectCause.LOCAL,
+        -> false
+        else -> true
     }
 
     /**

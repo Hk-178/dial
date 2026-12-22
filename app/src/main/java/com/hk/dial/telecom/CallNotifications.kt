@@ -28,8 +28,9 @@ import com.hk.dial.R
 
 /**
  * Every call notification Dial posts:
- * - one foreground-service notification for the live call (ringing or ongoing), so the
- *   process stays alive and the call UI survives backgrounding;
+ * - the foreground-service notification for the live call (ongoing call controls
+ *   when one exists, otherwise the ringing call);
+ * - a second incoming-call notification while a call is waiting;
  * - grouped missed-call notifications with call back / message actions.
  */
 object CallNotifications {
@@ -39,9 +40,13 @@ object CallNotifications {
     const val CHANNEL_ID_ONGOING = "ongoing_calls"
     const val CHANNEL_ID_MISSED = "missed_calls"
 
-    private const val CALL_NOTIFICATION_ID = 4101
+    /** Used while the in-app overlay banner is already alerting: no heads-up duplicate. */
+    private const val CHANNEL_ID_INCOMING_QUIET = "incoming_calls_banner_shown"
+
+    private const val INCOMING_ID = 4101
     private const val MISSED_SUMMARY_ID = 4102
     private const val MISSED_ID = 4103
+    private const val ONGOING_ID = 4104
     private const val MISSED_GROUP = "com.hk.dial.MISSED_CALLS"
 
     const val ACTION_ANSWER = "com.hk.dial.CALL_ANSWER"
@@ -49,8 +54,12 @@ object CallNotifications {
     const val ACTION_HANGUP = "com.hk.dial.CALL_HANGUP"
     const val ACTION_MUTE = "com.hk.dial.CALL_MUTE"
     const val ACTION_SPEAKER = "com.hk.dial.CALL_SPEAKER"
+    const val ACTION_CALL_BACK = "com.hk.dial.CALL_BACK"
+    const val ACTION_MESSAGE = "com.hk.dial.CALL_MESSAGE"
+    const val ACTION_MISSED_DISMISSED = "com.hk.dial.MISSED_DISMISSED"
 
     const val EXTRA_CALL_ID = "call_id"
+    const val EXTRA_NUMBER = "number"
     const val EXTRA_OPEN_RECENTS = "open_recents"
 
     /** Whether a ringing notification may use a full-screen intent (no overlay is showing). */
@@ -59,7 +68,7 @@ object CallNotifications {
 
     private data class MissedEntry(val name: String?, val time: Long)
 
-    /** Missed calls per normalized number, oldest first. */
+    /** Missed calls per number, oldest first. */
     private val missed = LinkedHashMap<String, MutableList<MissedEntry>>()
     private val photoCache = LruCache<String, Bitmap>(8)
 
@@ -96,6 +105,20 @@ object CallNotifications {
                     },
                 )
             }
+            if (manager.getNotificationChannel(CHANNEL_ID_INCOMING_QUIET) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID_INCOMING_QUIET,
+                        "Incoming calls (banner shown)",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply {
+                        description = "Incoming calls while Dial's own banner is already showing"
+                        setSound(null, null)
+                        enableVibration(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    },
+                )
+            }
             if (manager.getNotificationChannel(CHANNEL_ID_MISSED) == null) {
                 manager.createNotificationChannel(
                     NotificationChannel(CHANNEL_ID_MISSED, "Missed calls", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -110,8 +133,9 @@ object CallNotifications {
     }
 
     /**
-     * Rebuilds the live-call notification from every call the registry currently knows about.
-     * Call this after any change (state, details, audio route, mute, call list).
+     * Rebuilds call notifications from every call the registry currently knows about:
+     * the ongoing call keeps the foreground-service slot, a waiting call gets its own
+     * incoming notification, and a lone ringing call owns the slot itself.
      */
     fun refresh(context: Context) {
         val app = context.applicationContext
@@ -119,14 +143,26 @@ object CallNotifications {
             it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING
         }
         val ringing = live.firstOrNull { it.incoming && it.state == Call.STATE_RINGING }
-        val ongoing = live.firstOrNull { it.state in ongoingStates }
+        val active = live.firstOrNull { it.state == Call.STATE_ACTIVE }
+            ?: live.firstOrNull { it.state in ongoingStates }
         try {
             when {
-                ringing != null -> postForeground(app, buildIncoming(app, ringing))
-                ongoing != null -> postForeground(app, buildOngoing(app, ongoing))
+                active != null -> {
+                    if (ringing != null) {
+                        postSecondary(app, INCOMING_ID, buildIncoming(app, ringing))
+                    } else {
+                        cancelNotification(app, INCOMING_ID)
+                    }
+                    postForeground(app, ONGOING_ID, buildOngoing(app, active))
+                }
+                ringing != null -> {
+                    cancelNotification(app, ONGOING_ID)
+                    postForeground(app, INCOMING_ID, buildIncoming(app, ringing))
+                }
                 else -> {
                     stopForeground()
-                    cancelCallNotification(app)
+                    cancelNotification(app, INCOMING_ID)
+                    cancelNotification(app, ONGOING_ID)
                 }
             }
         } catch (t: Throwable) {
@@ -134,13 +170,17 @@ object CallNotifications {
         }
     }
 
-    /** Removes the live-call notification (used when the service goes away). */
-    fun cancelCallNotification(context: Context) {
+    /** Removes the ringing-call notification (in-call notification stays under refresh()). */
+    fun cancelIncomingNotification(context: Context) {
+        cancelNotification(context, INCOMING_ID)
+    }
+
+    private fun cancelNotification(context: Context, id: Int) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         try {
-            manager.cancel(CALL_NOTIFICATION_ID)
+            manager.cancel(id)
         } catch (t: Throwable) {
-            Log.e(TAG, "Could not cancel call notification", t)
+            Log.e(TAG, "Could not cancel notification $id", t)
         }
     }
 
@@ -153,7 +193,7 @@ object CallNotifications {
         }
     }
 
-    private fun postForeground(context: Context, notification: Notification) {
+    private fun postForeground(context: Context, id: Int, notification: Notification) {
         ensureChannels(context)
         if (!canPostNotifications(context)) {
             Log.w(TAG, "POST_NOTIFICATIONS not granted; the call notification will not be visible")
@@ -162,7 +202,7 @@ object CallNotifications {
         if (service != null) {
             try {
                 service.startForeground(
-                    CALL_NOTIFICATION_ID,
+                    id,
                     notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
                 )
@@ -179,21 +219,36 @@ object CallNotifications {
             return
         }
         try {
-            manager.notify(CALL_NOTIFICATION_ID, notification)
+            manager.notify(id, notification)
         } catch (t: Throwable) {
             Log.e(TAG, "Posting call notification failed", t)
         }
     }
 
+    private fun postSecondary(context: Context, id: Int, notification: Notification) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: run {
+            Log.e(TAG, "NotificationManager unavailable; cannot post secondary call notification")
+            return
+        }
+        try {
+            manager.notify(id, notification)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Posting secondary call notification ($id) failed", t)
+        }
+    }
+
     private fun buildIncoming(context: Context, call: TelecomCall): Notification {
         val open = openAppIntent(context)
-        val answer = actionIntent(context, ACTION_ANSWER, call.id)
+        val answer = answerIntent(context, call.id)
         val decline = actionIntent(context, ACTION_DECLINE, call.id)
         val caller = person(context, call)
         val style = Notification.CallStyle.forIncomingCall(caller, decline, answer)
             .setAnswerButtonColorHint(Color.GREEN)
             .setDeclineButtonColorHint(Color.RED)
-        val builder = Notification.Builder(context, CHANNEL_ID)
+        // While the custom overlay banner is alerting, keep the shade card quiet so
+        // the user doesn't get two popups for the same call.
+        val channel = if (incomingFullScreenIntent) CHANNEL_ID else CHANNEL_ID_INCOMING_QUIET
+        val builder = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_call_notification)
             .setContentTitle(caller.name)
             .setContentText(call.number)
@@ -260,7 +315,42 @@ object CallNotifications {
         ensureChannels(app)
         val key = number.ifBlank { UNKNOWN_NUMBER }
         missed.getOrPut(key) { mutableListOf() }.add(MissedEntry(name, System.currentTimeMillis()))
-        postMissedGroup(app)
+        // Only the number that just missed is rebuilt; the others stay untouched.
+        postMissedNumber(app, key)
+        postMissedSummary(app)
+        // Telecom posts its own missed-call notification; ours supersedes it.
+        cancelSystemMissedNotification(app)
+    }
+
+    /** Removes Telecom's generic missed-call notification so it doesn't duplicate Dial's. */
+    private fun cancelSystemMissedNotification(context: Context) {
+        val telecom = context.getSystemService(android.telecom.TelecomManager::class.java)
+        if (telecom == null) {
+            Log.e(TAG, "TelecomManager unavailable; cannot clear its missed-call notification")
+            return
+        }
+        try {
+            telecom.cancelMissedCallsNotification()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not cancel Telecom's missed-call notification", t)
+        }
+    }
+
+    /** Removes a number's missed entry and notification (delete intent, call back, message). */
+    fun removeMissed(context: Context, number: String) {
+        val key = number.ifBlank { UNKNOWN_NUMBER }
+        missed.remove(key)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager == null) {
+            Log.e(TAG, "NotificationManager unavailable; cannot remove missed notification")
+            return
+        }
+        try {
+            manager.cancel(missedTag(key), MISSED_ID)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not cancel missed notification for $key", t)
+        }
+        postMissedSummary(context)
     }
 
     /** Clears every missed-call notification; called when Recents is opened. */
@@ -278,59 +368,75 @@ object CallNotifications {
         }
     }
 
-    private fun postMissedGroup(context: Context) {
+    private fun postMissedNumber(context: Context, key: String) {
+        val entries = missed[key] ?: return
         if (!canPostNotifications(context)) {
             Log.w(TAG, "POST_NOTIFICATIONS not granted; missed-call notification will not be visible")
             return
         }
         val manager = context.getSystemService(NotificationManager::class.java) ?: run {
-            Log.e(TAG, "NotificationManager unavailable; cannot post missed calls")
+            Log.e(TAG, "NotificationManager unavailable; cannot post missed call")
             return
         }
         try {
-            var total = 0
-            for ((key, entries) in missed) {
-                total += entries.size
-                val latest = entries.last()
-                val display = entries.lastOrNull { !it.name.isNullOrBlank() }?.name ?: key
-                val countText = if (entries.size == 1) "Missed call" else "${entries.size} missed calls"
-                val builder = Notification.Builder(context, CHANNEL_ID_MISSED)
-                    .setSmallIcon(R.drawable.ic_call_notification)
-                    .setContentTitle(display)
-                    .setContentText(countText)
-                    .setWhen(latest.time)
-                    .setShowWhen(true)
-                    .setAutoCancel(true)
-                    .setCategory(Notification.CATEGORY_MISSED_CALL)
-                    .setVisibility(Notification.VISIBILITY_PUBLIC)
-                    .setGroup(MISSED_GROUP)
-                    .setContentIntent(recentsIntent(context))
-                    .setStyle(
-                        Notification.InboxStyle()
-                            .setSummaryText(countText)
-                            .apply {
-                                entries.takeLast(5).forEach { addLine(timeLabel(context, it.time)) }
-                            },
-                    )
-                callBackIntent(context, key)?.let { intent ->
-                    builder.addAction(
-                        Notification.Action.Builder(
-                            Icon.createWithResource(context, R.drawable.ic_call_notification),
-                            "Call back",
-                            intent,
-                        ).build(),
-                    )
-                }
-                messageIntent(context, key)?.let { intent ->
-                    builder.addAction(
-                        Notification.Action.Builder(
-                            Icon.createWithResource(context, R.drawable.ic_message),
-                            "Message",
-                            intent,
-                        ).build(),
-                    )
-                }
-                manager.notify(missedTag(key), MISSED_ID, builder.build())
+            val latest = entries.last()
+            val display = entries.lastOrNull { !it.name.isNullOrBlank() }?.name ?: key
+            val countText = if (entries.size == 1) "Missed call" else "${entries.size} missed calls"
+            val builder = Notification.Builder(context, CHANNEL_ID_MISSED)
+                .setSmallIcon(R.drawable.ic_call_notification)
+                .setContentTitle(display)
+                .setContentText(countText)
+                .setWhen(latest.time)
+                .setShowWhen(true)
+                .setAutoCancel(true)
+                .setCategory(Notification.CATEGORY_MISSED_CALL)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setGroup(MISSED_GROUP)
+                .setContentIntent(recentsIntent(context))
+                .setDeleteIntent(missedDeleteIntent(context, key))
+                .setStyle(
+                    Notification.InboxStyle()
+                        .setSummaryText(countText)
+                        .apply {
+                            entries.takeLast(5).forEach { addLine(timeLabel(context, it.time)) }
+                        },
+                )
+            missedActionIntent(context, ACTION_CALL_BACK, key)?.let { intent ->
+                builder.addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, R.drawable.ic_call_notification),
+                        "Call back",
+                        intent,
+                    ).build(),
+                )
+            }
+            missedActionIntent(context, ACTION_MESSAGE, key)?.let { intent ->
+                builder.addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, R.drawable.ic_message),
+                        "Message",
+                        intent,
+                    ).build(),
+                )
+            }
+            manager.notify(missedTag(key), MISSED_ID, builder.build())
+        } catch (t: Throwable) {
+            Log.e(TAG, "Posting missed-call notification for $key failed", t)
+        }
+    }
+
+    private fun postMissedSummary(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: run {
+            Log.e(TAG, "NotificationManager unavailable; cannot post missed summary")
+            return
+        }
+        try {
+            val total = missed.values.sumOf { it.size }
+            // A summary is only useful when several numbers are grouped; a single
+            // missed number already has its own notification.
+            if (total == 0 || missed.size <= 1) {
+                manager.cancel(MISSED_SUMMARY_ID)
+                return
             }
             val summary = Notification.Builder(context, CHANNEL_ID_MISSED)
                 .setSmallIcon(R.drawable.ic_call_notification)
@@ -342,7 +448,7 @@ object CallNotifications {
                 .build()
             manager.notify(MISSED_SUMMARY_ID, summary)
         } catch (t: Throwable) {
-            Log.e(TAG, "Posting missed-call notifications failed", t)
+            Log.e(TAG, "Posting missed-call summary failed", t)
         }
     }
 
@@ -361,36 +467,31 @@ object CallNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun callBackIntent(context: Context, number: String): PendingIntent? {
-        if (number.isBlank() || number == UNKNOWN_NUMBER) return null
-        val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            PendingIntent.getActivity(
-                context,
-                "call:$number".hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        } catch (t: Throwable) {
-            Log.e(TAG, "Could not build call-back intent for $number", t)
-            null
-        }
-    }
+    private fun missedDeleteIntent(context: Context, key: String): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            "dismiss:$key".hashCode(),
+            Intent(context, IncomingCallActionReceiver::class.java)
+                .setAction(ACTION_MISSED_DISMISSED)
+                .putExtra(EXTRA_NUMBER, key),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
-    private fun messageIntent(context: Context, number: String): PendingIntent? {
+    /** Call back / message open MainActivity, which clears the missed entry and launches the target. */
+    private fun missedActionIntent(context: Context, action: String, number: String): PendingIntent? {
         if (number.isBlank() || number == UNKNOWN_NUMBER) return null
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(number)}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             PendingIntent.getActivity(
                 context,
-                "sms:$number".hashCode(),
-                intent,
+                (action + number).hashCode(),
+                Intent(context, MainActivity::class.java)
+                    .setAction(action)
+                    .putExtra(EXTRA_NUMBER, number)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         } catch (t: Throwable) {
-            Log.e(TAG, "Could not build message intent for $number", t)
+            Log.e(TAG, "Could not build $action intent for $number", t)
             null
         }
     }
@@ -402,6 +503,18 @@ object CallNotifications {
             context,
             0,
             Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /** Answer is delivered to MainActivity, which performs it on the call with this id. */
+    private fun answerIntent(context: Context, callId: Long): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            "answer:$callId".hashCode(),
+            Intent(context, MainActivity::class.java)
+                .setAction(ACTION_ANSWER)
+                .putExtra(EXTRA_CALL_ID, callId)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -460,7 +573,7 @@ object CallNotifications {
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     fun canUseFullScreenIntent(context: Context): Boolean =
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             try {
                 context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
             } catch (t: Throwable) {
@@ -524,6 +637,7 @@ object CallNotifications {
             Log.e(TAG, "Could not open full-screen intent settings", t)
         }
     }
+
 
     private const val UNKNOWN_NUMBER = "unknown"
 }

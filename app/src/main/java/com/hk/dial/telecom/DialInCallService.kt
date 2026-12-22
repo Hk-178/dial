@@ -68,6 +68,11 @@ class DialInCallService : InCallService() {
             ?: details?.callerDisplayName?.takeIf { it.isNotBlank() }
 
         val useOverlay = interactive && !locked && canOverlay && !com.hk.dial.AppVisibility.resumed
+        Log.i(
+            TAG,
+            "Incoming UI: overlay=$useOverlay (interactive=$interactive locked=$locked " +
+                "canOverlay=$canOverlay appVisible=${com.hk.dial.AppVisibility.resumed})",
+        )
         // With the overlay showing there is no need for a duplicate full-screen banner.
         CallNotifications.incomingFullScreenIntent = !useOverlay
         if (useOverlay) {

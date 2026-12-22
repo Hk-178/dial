@@ -5,11 +5,20 @@ import android.content.Context
 import android.content.Intent
 import android.telecom.CallAudioState
 import android.util.Log
-import com.hk.dial.MainActivity
 
-/** Notification actions for a call. Every intent carries the id of the call it belongs to. */
+/**
+ * Broadcast actions for call notifications. Answer, call back and message are
+ * activity intents handled by MainActivity; the rest act on a specific call here.
+ */
 class IncomingCallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == CallNotifications.ACTION_MISSED_DISMISSED) {
+            CallNotifications.removeMissed(
+                context,
+                intent.getStringExtra(CallNotifications.EXTRA_NUMBER).orEmpty(),
+            )
+            return
+        }
         val callId = intent.getLongExtra(CallNotifications.EXTRA_CALL_ID, -1L)
         val target = CallRegistry.callById(callId)
         if (target == null) {
@@ -18,17 +27,6 @@ class IncomingCallActionReceiver : BroadcastReceiver() {
             return
         }
         when (intent.action) {
-            CallNotifications.ACTION_ANSWER -> {
-                CallRegistry.answer(target.call)
-                try {
-                    context.startActivity(
-                        Intent(context, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    )
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Could not open the in-call UI after answering", t)
-                }
-            }
             CallNotifications.ACTION_DECLINE -> CallRegistry.decline(target.call)
             CallNotifications.ACTION_HANGUP -> CallRegistry.end(target.call)
             CallNotifications.ACTION_MUTE -> CallRegistry.mute(!CallRegistry.muted)
