@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -17,14 +18,14 @@ import com.hk.dial.ui.scale.rememberUiScale
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 
 @Composable
-fun DialApp() {
+fun DialApp(openRecentsRequest: MutableState<Boolean>? = null) {
     DialTheme {
         val context = LocalContext.current
         LaunchedEffect(Unit) { PerfMode.load(context) }
         CompositionLocalProvider(LocalUiScale provides rememberUiScale()) {
             val permissions = rememberDialPermissions()
             if (permissions.allGranted) {
-                RootShell()
+                RootShell(openRecentsRequest)
             } else {
                 GlasmioBackdropHost(
                     sampledColor = Color.Black,

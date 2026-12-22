@@ -51,7 +51,7 @@ import com.hk.dial.R
 import com.hk.dial.data.update.UpdateChecker
 import com.hk.dial.data.update.UpdateCheckResult
 import com.hk.dial.data.update.UpdateInfo
-import com.hk.dial.telecom.IncomingCallNotification
+import com.hk.dial.telecom.CallNotifications
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.calls.DockClearance
 import com.hk.dial.ui.components.DialText
@@ -131,9 +131,16 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     }
     val notificationPriority = remember(context) {
-        IncomingCallNotification.ensureChannel(context)
-        IncomingCallNotification.priorityLabel(context)
+        CallNotifications.ensureChannels(context)
+        CallNotifications.priorityLabel(context)
     }
+    // Re-check on every resume so the row appears/disappears after the user
+    // changes the full-screen intent access in system settings.
+    var resumeTick by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        resumeTick++
+    }
+    val canUseFullScreenIntent = remember(resumeTick) { CallNotifications.canUseFullScreenIntent(context) }
 
     fun checkForUpdates() {
         downloadedApk = null
@@ -342,8 +349,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                     systemName = "bell.badge",
                     detail = notificationPriority,
                     showTopSeparator = true,
-                    onClick = { IncomingCallNotification.openSettings(context) },
+                    onClick = { CallNotifications.openSettings(context) },
                 )
+                if (!canUseFullScreenIntent) {
+                    GlasmioListRow(
+                        title = "Full-screen call alerts",
+                        subtitle = "Show incoming calls over the lock screen",
+                        systemName = "phone.fill",
+                        detail = "Off",
+                        showTopSeparator = true,
+                        onClick = { CallNotifications.openFullScreenIntentSettings(context) },
+                    )
+                }
                 GlasmioListRow(
                     title = "Auto record calls",
                     subtitle = "Start recording when a call connects",

@@ -4,11 +4,13 @@ import android.content.Intent
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
+import android.util.Log
 import com.hk.dial.MainActivity
 
 /**
  * Dialer-role in-call service. Telecom binds this while Dial is the default dialer;
- * it keeps [CallRegistry] in sync and brings the in-call surface to the front.
+ * it keeps [CallRegistry] in sync, runs the call as a phoneCall foreground service
+ * and brings the in-call surface to the front.
  */
 class DialInCallService : InCallService() {
     override fun onCreate() {
@@ -17,31 +19,46 @@ class DialInCallService : InCallService() {
     }
 
     override fun onDestroy() {
+        IncomingCallOverlay.dismiss(this)
         CallRegistry.detach()
         super.onDestroy()
     }
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        CallRegistry.add(call)
-        if (call.details?.callDirection == Call.Details.DIRECTION_INCOMING && call.state == Call.STATE_RINGING) {
-            showIncoming(call)
+        val ringingIncoming = call.details?.callDirection == Call.Details.DIRECTION_INCOMING &&
+            call.state == Call.STATE_RINGING
+        if (ringingIncoming) {
+            if (CallNotifications.canPostNotifications(this)) {
+                prepareIncomingUi(call)
+            } else {
+                // Without notification permission there is no ringing UI in the shade or
+                // on the lock screen; open the in-call screen directly so it can be answered.
+                Log.w(TAG, "POST_NOTIFICATIONS denied; opening the in-call screen instead")
+                IncomingCallOverlay.dismiss(this)
+                CallNotifications.incomingFullScreenIntent = false
+                showCallUi()
+            }
         } else {
             IncomingCallOverlay.dismiss(this)
-            showCallUi()
         }
+        // add() refreshes the foreground notification with the state prepared above.
+        CallRegistry.add(call)
+        if (!ringingIncoming) showCallUi()
     }
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        IncomingCallNotification.dismiss(this)
-        IncomingCallOverlay.dismiss(this)
         CallRegistry.remove(call)
     }
 
-    private fun showIncoming(call: Call) {
-        val km = getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
-        val locked = km?.isKeyguardLocked == true
+    /**
+     * Decides between the custom overlay banner and the system full-screen incoming
+     * notification, then lets the foreground notification reflect that choice.
+     */
+    private fun prepareIncomingUi(call: Call) {
+        val keyguard = getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val locked = keyguard?.isKeyguardLocked == true
         val power = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
         val interactive = power?.isInteractive == true
         val canOverlay = IncomingCallOverlay.canShow(this)
@@ -50,15 +67,13 @@ class DialInCallService : InCallService() {
         val name = details?.contactDisplayName?.toString()?.takeIf { it.isNotBlank() }
             ?: details?.callerDisplayName?.takeIf { it.isNotBlank() }
 
-        val useOverlay = interactive && !locked && canOverlay
+        val useOverlay = interactive && !locked && canOverlay && !com.hk.dial.AppVisibility.resumed
+        // With the overlay showing there is no need for a duplicate full-screen banner.
+        CallNotifications.incomingFullScreenIntent = !useOverlay
         if (useOverlay) {
-            IncomingCallOverlay.show(this, number, name, isWifi = false)
-            // Keep a proper CallStyle incoming notification in shade/panel (no duplicate full-screen banner).
-            IncomingCallNotification.show(this, call, fullScreen = false)
+            IncomingCallOverlay.show(this, number, name)
         } else {
             IncomingCallOverlay.dismiss(this)
-            // Locked/screen off/no overlay permission: rely on CallStyle + full-screen intent.
-            IncomingCallNotification.show(this, call, fullScreen = true)
         }
     }
 
@@ -76,8 +91,16 @@ class DialInCallService : InCallService() {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
             )
-        runCatching { startActivity(intent) }
+        try {
+            startActivity(intent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not open the in-call UI", t)
+        }
+    }
+
+    private companion object {
+        const val TAG = "DialCalls"
     }
 }

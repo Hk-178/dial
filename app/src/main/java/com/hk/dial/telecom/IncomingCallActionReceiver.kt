@@ -3,32 +3,43 @@ package com.hk.dial.telecom
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.telecom.Call
+import android.telecom.CallAudioState
+import android.util.Log
 import com.hk.dial.MainActivity
 
-/** Notification actions for a ringing call. */
+/** Notification actions for a call. Every intent carries the id of the call it belongs to. */
 class IncomingCallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val ringing = CallRegistry.calls.firstOrNull { it.incoming && it.state == Call.STATE_RINGING }?.call
-        val active = CallRegistry.calls.firstOrNull { it.state == Call.STATE_ACTIVE || it.state == Call.STATE_DIALING || it.state == Call.STATE_CONNECTING || it.state == Call.STATE_HOLDING }?.call
-        val call = ringing ?: active ?: return
+        val callId = intent.getLongExtra(CallNotifications.EXTRA_CALL_ID, -1L)
+        val target = CallRegistry.callById(callId)
+        if (target == null) {
+            Log.w(TAG, "Action ${intent.action} for unknown call $callId")
+            CallNotifications.refresh(context)
+            return
+        }
         when (intent.action) {
-            IncomingCallNotification.ACTION_ANSWER -> {
-                CallRegistry.answer(call)
-                IncomingCallNotification.dismiss(context)
-                runCatching {
+            CallNotifications.ACTION_ANSWER -> {
+                CallRegistry.answer(target.call)
+                try {
                     context.startActivity(
-                        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                        Intent(context, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     )
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Could not open the in-call UI after answering", t)
                 }
             }
-            IncomingCallNotification.ACTION_DECLINE, IncomingCallNotification.ACTION_HANGUP -> {
-                if (ringing != null) CallRegistry.decline(ringing) else CallRegistry.end(call)
-                IncomingCallNotification.dismiss(context)
-            }
-            IncomingCallNotification.ACTION_SPEAKER -> {
-                CallRegistry.setSpeaker(CallRegistry.audioRoute != android.telecom.CallAudioState.ROUTE_SPEAKER)
-            }
+            CallNotifications.ACTION_DECLINE -> CallRegistry.decline(target.call)
+            CallNotifications.ACTION_HANGUP -> CallRegistry.end(target.call)
+            CallNotifications.ACTION_MUTE -> CallRegistry.mute(!CallRegistry.muted)
+            CallNotifications.ACTION_SPEAKER ->
+                CallRegistry.setSpeaker(CallRegistry.audioRoute != CallAudioState.ROUTE_SPEAKER)
+            else -> Log.w(TAG, "Unknown call action ${intent.action}")
         }
+        CallNotifications.refresh(context)
+    }
+
+    private companion object {
+        const val TAG = "DialCalls"
     }
 }

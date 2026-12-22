@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.hk.dial.ui.components.DialText
+import com.hk.dial.telecom.CallNotifications
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 
 enum class DialTab(val label: String, val symbol: SfSymbol, val selectedSymbol: SfSymbol) {
     Favourites("Favourites", SfSymbol.Star, SfSymbol.StarFilled),
@@ -101,13 +106,52 @@ private const val PREFS = "dial_prefs"
 private const val KEY_LAST_TAB = "last_tab"
 
 @Composable
-fun RootShell() {
+fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
     val context = LocalContext.current
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
         com.hk.dial.data.calllog.CallLogRepository.get(context).requestRefresh()
     }
     var tab by rememberSaveable { mutableStateOf(DialTab.Keypad) }
+    // One-time prompt when the OS hasn't granted full-screen intent access.
+    val callPrefs = remember { context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE) }
+    var showFullScreenPrompt by remember {
+        mutableStateOf(
+            !CallNotifications.canUseFullScreenIntent(context) &&
+                !callPrefs.getBoolean("full_screen_prompt_shown", false),
+        )
+    }
+    if (showFullScreenPrompt) {
+        LaunchedEffect(Unit) { callPrefs.edit().putBoolean("full_screen_prompt_shown", true).apply() }
+        GlasmioAlertDialog(
+            visible = true,
+            title = "Full-screen call alerts",
+            message = "Allow Dial to show incoming calls over the lock screen? You can change this later in Settings.",
+            onDismissRequest = { showFullScreenPrompt = false },
+            buttons = listOf(
+                GlasmioAlertButtonSpec(
+                    "Not now",
+                    onClick = { showFullScreenPrompt = false },
+                    role = GlasmioAlertButtonRole.Cancel,
+                ),
+                GlasmioAlertButtonSpec(
+                    "Open settings",
+                    onClick = {
+                        showFullScreenPrompt = false
+                        CallNotifications.openFullScreenIntentSettings(context)
+                    },
+                    role = GlasmioAlertButtonRole.Default,
+                ),
+            ),
+        )
+    }
+    LaunchedEffect(openRecentsRequest?.value) {
+        if (openRecentsRequest?.value == true) {
+            tab = DialTab.Recents
+            com.hk.dial.telecom.CallNotifications.clearMissed(context)
+            openRecentsRequest.value = false
+        }
+    }
     var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
     var selection by remember { mutableStateOf(SelectionBarState()) }
     var clearSelectionTick by remember { mutableStateOf(0) }

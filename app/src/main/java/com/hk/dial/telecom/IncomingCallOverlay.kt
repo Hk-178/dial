@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -29,11 +30,10 @@ object IncomingCallOverlay {
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
     private var contentView: View? = null
-    private var token: Long = 0L
 
     fun canShow(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-    fun show(context: Context, number: String, name: String?, isWifi: Boolean) {
+    fun show(context: Context, number: String, name: String?) {
         if (!canShow(context)) return
         val app = context.applicationContext
         dismissImmediate()
@@ -41,9 +41,6 @@ object IncomingCallOverlay {
         val density = app.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
         fun dpF(v: Float): Float = v * density
-
-        val myToken = System.currentTimeMillis()
-        token = myToken
 
         val root = FrameLayout(app).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(160))
@@ -144,7 +141,7 @@ object IncomingCallOverlay {
         val decline = actionButton(Color.parseColor("#C94A3F"), R.drawable.ic_call_decline, "Decline") {
             val call = CallRegistry.calls.firstOrNull { it.incoming && it.state == android.telecom.Call.STATE_RINGING }?.call
             if (call != null) CallRegistry.decline(call)
-            IncomingCallNotification.dismiss(app)
+            CallNotifications.cancelCallNotification(app)
             dismiss(app)
         }
         val answer = actionButton(Color.parseColor("#5FCB48"), R.drawable.ic_call_answer, "Answer") {
@@ -153,9 +150,9 @@ object IncomingCallOverlay {
                 CallRegistry.answer(call)
                 runCatching {
                     app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                }
+                }.onFailure { Log.e("DialCalls", "Could not open the in-call UI", it) }
             }
-            IncomingCallNotification.dismiss(app)
+            CallNotifications.cancelCallNotification(app)
             dismiss(app)
         }
         val spacer = View(app).apply { layoutParams = LinearLayout.LayoutParams(dp(14), 1) }
@@ -168,10 +165,56 @@ object IncomingCallOverlay {
         root.addView(pill)
 
         pill.setOnClickListener {
-            runCatching {
-                app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(IncomingCallNotification.EXTRA_OPEN_CALL, true))
+            try {
+                app.startActivity(
+                    Intent(app, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                )
+            } catch (t: Throwable) {
+                Log.e("DialCalls", "Could not open Dial from the incoming-call banner", t)
             }
             dismiss(app)
+        }
+
+        // Swipe up to collapse the banner. Taps still fall through to the click listener
+        // because the listener only consumes the gesture once it becomes a drag.
+        var downY = 0f
+        var dragging = false
+        pill.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = event.rawY
+                    dragging = false
+                    view.animate().cancel()
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - downY
+                    if (!dragging && dy < -dpF(12f)) dragging = true
+                    if (dragging) {
+                        val offset = dy.coerceIn(-dpF(170f), 0f)
+                        view.translationY = offset
+                        view.alpha = (1f + offset / dpF(240f)).coerceIn(0.2f, 1f)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!dragging) {
+                        false
+                    } else {
+                        dragging = false
+                        if (view.translationY < -dpF(56f)) {
+                            dismiss(app)
+                        } else {
+                            view.animate().translationY(0f).alpha(1f).setDuration(150).start()
+                        }
+                        true
+                    }
+                }
+                else -> false
+            }
         }
 
         val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -190,7 +233,7 @@ object IncomingCallOverlay {
             windowAnimations = 0
         }
 
-        runCatching {
+        try {
             wm.addView(root, params)
             windowManager = wm
             rootView = root
@@ -208,7 +251,8 @@ object IncomingCallOverlay {
                 playTogether(ty, a)
                 start()
             }
-        }.onFailure {
+        } catch (t: Throwable) {
+            Log.e("DialCalls", "Could not show the incoming-call banner", t)
             windowManager = null
             rootView = null
             contentView = null
@@ -219,7 +263,6 @@ object IncomingCallOverlay {
         val root = rootView
         val content = contentView
         val wm = windowManager ?: (context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-        val myToken = token
         if (root == null || content == null || wm == null) {
             dismissImmediate()
             return
@@ -243,10 +286,10 @@ object IncomingCallOverlay {
             duration = 200
             interpolator = DecelerateInterpolator()
             addListener(object : AnimatorListenerAdapter() {
+                // The view being dismissed is captured above; a new banner shown while
+                // this animation runs has its own view, so removing this one is always safe.
                 override fun onAnimationEnd(animation: Animator) {
-                    if (token == myToken || rootView == null) {
-                        runCatching { if (root.isAttachedToWindow) wm.removeViewImmediate(root) }
-                    }
+                    runCatching { if (root.isAttachedToWindow) wm.removeViewImmediate(root) }
                 }
                 override fun onAnimationCancel(animation: Animator) {
                     runCatching { if (root.isAttachedToWindow) wm.removeViewImmediate(root) }

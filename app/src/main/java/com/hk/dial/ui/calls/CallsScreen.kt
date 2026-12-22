@@ -120,6 +120,8 @@ fun CallsScreen(
     onOpenContact: (CallGroup, String?, String?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
+    // Opening Recents acknowledges any missed-call notifications.
+    LaunchedEffect(Unit) { com.hk.dial.telecom.CallNotifications.clearMissed(context) }
     val viewModel = remember { CallsViewModel(context) }
     DisposableEffect(viewModel) { onDispose { viewModel.clear() } }
     LaunchedEffect(viewModel) { viewModel.start() }
