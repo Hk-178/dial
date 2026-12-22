@@ -15,7 +15,6 @@
 
 **Dial** is a personal Android phone app built with Kotlin and Jetpack Compose. It focuses on a clean iOS-inspired look with glass UI, while keeping the core dialer experience practical: keypad, recents, contacts, favourites, in-call controls, and call recording.
 
-This is a personal project (not published on the Play Store).
 
 ## Features
 
