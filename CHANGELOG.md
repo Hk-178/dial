@@ -14,6 +14,8 @@ Fresh first public release.
 - Incoming-call overlay/banner and call notification handling for ringing/ongoing/missed calls.
 - Call recording controls and recordings list UI (play/delete).
 - Contact photo crop and call wallpaper support (including wallpaper/profile sync option in contact edit).
+- Dynamic UI scaling (base-device proportions) for better layout across screen sizes.
+- GPU compatibility mode (Lowest/Low/Medium/Better/Max) to reduce visual effects for smoother performance.
 - In-app update check against GitHub releases (download/install flow).
 
 ### Notes
