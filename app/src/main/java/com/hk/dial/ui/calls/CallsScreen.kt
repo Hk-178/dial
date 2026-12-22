@@ -2,9 +2,20 @@ package com.hk.dial.ui.calls
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaPlayer
 import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,13 +29,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import com.hk.dial.ui.components.DialText as Text
 import androidx.activity.compose.BackHandler
@@ -33,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hk.dial.data.calllog.CallGroup
 import com.hk.dial.data.contacts.Contact
+import com.hk.dial.data.recordings.CallRecordingStore
+import com.hk.dial.data.recordings.Recording
 import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.theme.DialCoral
 import com.hk.dial.theme.DialGreen
@@ -69,13 +87,18 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
+import io.github.neoruaa.glasmio.ui.GlasmioProgressView
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Date
 import java.util.Locale
 
 /** Space reserved for the floating dock so list content can scroll behind it. */
@@ -93,7 +116,7 @@ fun CallsScreen(
     onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> Unit = {},
     clearSelectionTick: Int = 0,
     onOpenSettings: () -> Unit = {},
-    onOpenContact: (CallGroup, String?) -> Unit = { _, _ -> },
+    onOpenContact: (CallGroup, String?, String?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val viewModel = remember { CallsViewModel(context) }
@@ -109,17 +132,20 @@ fun CallsScreen(
     }
     val groups = remember(state) { viewModel.visibleGroups() }
     val sections = remember(groups) { buildCallSections(groups) }
-    // The call log's cached photo can be missing or a thumbnail; prefer the live contact photo.
+    // The call log's cached photo/name can be stale after contact edits; prefer live contacts.
     var contactPhotos by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(Unit) {
-        contactPhotos = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    var contactNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(groups) {
+        val contacts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
-                .flatMap { contact ->
-                    val photo = contact.photoUri ?: return@flatMap emptyList()
-                    contact.numbers.map { normalizePhoneNumber(it) to photo }
-                }
-                .toMap()
         }
+        contactPhotos = contacts.flatMap { contact ->
+            val photo = contact.photoUri ?: return@flatMap emptyList()
+            contact.numbers.map { normalizePhoneNumber(it) to photo }
+        }.toMap()
+        contactNames = contacts.flatMap { contact ->
+            contact.numbers.map { normalizePhoneNumber(it) to contact.name }
+        }.filter { it.second.isNotBlank() }.toMap()
     }
     val listState = rememberLazyListState()
     val nearEnd by remember {
@@ -135,6 +161,15 @@ fun CallsScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var searchPageOpen by rememberSaveable { mutableStateOf(false) }
+    var showRecordings by rememberSaveable { mutableStateOf(false) }
+    val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            showRecordings = true
+        } else {
+            Toast.makeText(context, "Storage permission is needed to list recordings", Toast.LENGTH_SHORT).show()
+        }
+    }
+    BackHandler(enabled = showRecordings) { showRecordings = false }
 
     LaunchedEffect(state.selectionMode, state.selectedIds.size) {
         onSelectionChanged(
@@ -146,8 +181,9 @@ fun CallsScreen(
         )
     }
 
-    Crossfade(
-        targetState = when {
+    Box(Modifier.fillMaxSize()) {
+        Crossfade(
+            targetState = when {
             searchPageOpen -> "search"
             dialNumber.isNotEmpty() -> "dial"
             else -> "list"
@@ -191,7 +227,7 @@ fun CallsScreen(
                             GlasmioMenu(
                                 expanded = menuOpen,
                                 onExpandedChange = { menuOpen = it },
-                                itemCount = 3,
+                                itemCount = 4,
                                 anchor = { open ->
                                     GlasmioIconButton(onClick = open) {
                                         SfIcon("ellipsis", contentDescription = "More options", size = 18.dp)
@@ -199,6 +235,19 @@ fun CallsScreen(
                                 },
                             ) { _, close ->
                                 GlasmioMenuItem("Select", { close(); if (groups.isNotEmpty()) viewModel.enterSelection(groups.first()) }, systemName = "checkmark.circle")
+                                GlasmioMenuItem(
+                                    "Call recordings",
+                                    {
+                                        close()
+                                        if (CallRecordingStore.hasStoragePermission(context)) {
+                                            showRecordings = true
+                                        } else {
+                                            Toast.makeText(context, "Storage permission is needed to list recordings", Toast.LENGTH_SHORT).show()
+                                            storageLauncher.launch(CallRecordingStore.storagePermissions().first())
+                                        }
+                                    },
+                                    systemName = "mic.fill",
+                                )
                                 GlasmioMenuItem("Delete call history", { close(); /* V4b */ }, systemName = "trash", destructive = true)
                                 GlasmioMenuItem("Settings", { close(); onOpenSettings() }, systemName = "gearshape")
                             }
@@ -249,6 +298,7 @@ fun CallsScreen(
                                                 group = group,
                                                 showTopSeparator = index > 0,
                                                 resolvedPhotoUri = contactPhotos[normalizePhoneNumber(group.number)],
+                                                resolvedName = contactNames[normalizePhoneNumber(group.number)],
                                                 selected = group.key in state.selectedIds,
                                                 selectionMode = state.selectionMode,
                                                 onClick = {
@@ -260,7 +310,7 @@ fun CallsScreen(
                                                     else viewModel.toggleSelection(group)
                                                 },
                                                 onInfoClick = {
-                                                    onOpenContact(group, contactPhotos[normalizePhoneNumber(group.number)])
+                                                    onOpenContact(group, contactPhotos[normalizePhoneNumber(group.number)], contactNames[normalizePhoneNumber(group.number)])
                                                 },
                                             )
                                         }
@@ -293,6 +343,14 @@ fun CallsScreen(
                     ),
                 )
             }
+        }
+        }
+        AnimatedVisibility(
+            visible = showRecordings,
+            enter = slideInHorizontally { it } + fadeIn(tween(240)),
+            exit = slideOutHorizontally { it } + fadeOut(tween(200)),
+        ) {
+            RecordingsPage(onClose = { showRecordings = false })
         }
     }
 }
@@ -598,4 +656,217 @@ private fun buildCallSections(groups: List<CallGroup>): List<CallSection> {
         }
         CallSection(key = day.toString(), label = label, groups = dayGroups)
     }
+}
+
+/** Sliding subpage for app-owned call recordings. One row expands into playback controls. */
+@Composable
+private fun RecordingsPage(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val colors = LocalGlassColors.current
+    var recordings by remember { mutableStateOf<List<Recording>>(emptyList()) }
+    var expanded by remember { mutableStateOf<Uri?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playingUri by remember { mutableStateOf<Uri?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var position by remember { mutableIntStateOf(0) }
+    var playerDuration by remember { mutableIntStateOf(0) }
+
+    fun reload() {
+        recordings = CallRecordingStore.list(context)
+    }
+
+    LaunchedEffect(Unit) { reload() }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { player?.stop() }
+            runCatching { player?.release() }
+        }
+    }
+    LaunchedEffect(isPlaying) {
+        while (isPlaying) {
+            position = runCatching { player?.currentPosition ?: 0 }.getOrDefault(0)
+            delay(200)
+        }
+    }
+
+    fun play(item: Recording) {
+        if (playingUri == item.uri && isPlaying) {
+            runCatching { player?.pause() }
+            isPlaying = false
+            return
+        }
+        runCatching { player?.stop() }
+        runCatching { player?.release() }
+        val media = MediaPlayer()
+        player = media
+        playingUri = item.uri
+        position = 0
+        playerDuration = (item.durationMillis / 1000L).toInt().coerceAtLeast(1)
+        isPlaying = false
+        val started = runCatching {
+            media.setDataSource(context, item.uri)
+            media.setOnPreparedListener { prepared ->
+                playerDuration = prepared.duration.coerceAtLeast(1)
+                prepared.start()
+                isPlaying = true
+            }
+            media.setOnCompletionListener {
+                isPlaying = false
+                position = 0
+            }
+            media.prepareAsync()
+        }
+        if (started.isFailure) {
+            Toast.makeText(context, "Could not play recording", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun delete(item: Recording) {
+        if (playingUri == item.uri) {
+            runCatching { player?.stop() }
+            runCatching { player?.release() }
+            player = null
+            playingUri = null
+            isPlaying = false
+        }
+        CallRecordingStore.delete(context, item.uri)
+        if (expanded == item.uri) expanded = null
+        reload()
+        Toast.makeText(context, "Recording deleted", Toast.LENGTH_SHORT).show()
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlasmioIconButton(onClick = onClose) {
+                SfIcon("chevron.left", contentDescription = "Back", size = 18.dp, tint = colors.content)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text("Call recordings", style = IosTypography.title2, color = colors.content)
+        }
+
+        if (recordings.isEmpty()) {
+            GlasmioContentUnavailableView(
+                GlasmioContentUnavailableConfiguration.empty(
+                    text = "No recordings yet",
+                    secondaryText = "Tap Record during a call to save it here.",
+                    systemName = "mic",
+                ),
+            )
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                GlasmioGroupedList {
+                    recordings.forEachIndexed { index, item ->
+                        RecordingRow(
+                            recording = item,
+                            expanded = expanded == item.uri,
+                            isPlaying = playingUri == item.uri && isPlaying,
+                            progress = if (playingUri == item.uri && playerDuration > 0) {
+                                position.toFloat() / playerDuration
+                            } else {
+                                0f
+                            },
+                            elapsed = if (playingUri == item.uri) position else 0,
+                            total = (item.durationMillis / 1000L).toInt(),
+                            showTopSeparator = index > 0,
+                            onToggle = { expanded = if (expanded == item.uri) null else item.uri },
+                            onPlay = { play(item) },
+                            onDelete = { delete(item) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingRow(
+    recording: Recording,
+    expanded: Boolean,
+    isPlaying: Boolean,
+    progress: Float,
+    elapsed: Int,
+    total: Int,
+    showTopSeparator: Boolean,
+    onToggle: () -> Unit,
+    onPlay: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    val date = remember(recording.dateMillis) {
+        runCatching {
+            SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(recording.dateMillis))
+        }.getOrDefault("Recording")
+    }
+    val size = if (recording.sizeBytes >= 1024 * 1024) {
+        String.format(Locale.getDefault(), "%.1f MB", recording.sizeBytes / (1024f * 1024f))
+    } else {
+        "${maxOf(1L, recording.sizeBytes / 1024L)} KB"
+    }
+
+    GlasmioListRow(
+        title = recording.title,
+        subtitle = "${formatRecordingTime(total)} · $date · $size",
+        systemName = "mic.fill",
+        showTopSeparator = showTopSeparator,
+        onClick = onToggle,
+        trailing = {
+            SfIcon(
+                if (expanded) "chevron.up" else "chevron.down",
+                contentDescription = null,
+                size = 16.dp,
+                tint = colors.secondaryContent,
+            )
+        },
+    )
+    AnimatedVisibility(
+        visible = expanded,
+        enter = expandVertically() + fadeIn(tween(180)),
+        exit = shrinkVertically() + fadeOut(tween(140)),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            GlasmioProgressView(
+                progress = progress,
+                modifier = Modifier.fillMaxWidth(),
+                animated = false,
+                progressTintColor = DialGreen,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(formatRecordingTime(elapsed), style = IosTypography.footnote, color = colors.secondaryContent)
+                Text(" / ${formatRecordingTime(total)}", style = IosTypography.footnote, color = colors.secondaryContent)
+                Spacer(Modifier.weight(1f))
+                GlasmioIconButton(onClick = onPlay) {
+                    SfIcon(
+                        if (isPlaying) "pause.fill" else "play.fill",
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        size = 20.dp,
+                        tint = if (isPlaying) DialGreen else colors.content,
+                    )
+                }
+                GlasmioIconButton(onClick = onDelete) {
+                    SfIcon("trash", contentDescription = "Delete recording", size = 20.dp, tint = DialCoral)
+                }
+            }
+        }
+    }
+}
+
+private fun formatRecordingTime(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
 }

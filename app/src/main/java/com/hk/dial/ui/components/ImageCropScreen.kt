@@ -125,8 +125,9 @@ fun ImageCropScreen(
                 .weight(1f),
             contentAlignment = Alignment.Center,
         ) {
-            val cropWidth = minOf(maxWidth, maxHeight * aspectRatio)
-            val cropHeight = cropWidth / aspectRatio
+            // Match the height of the full-bleed contact hero (~60% of the editor area).
+            val cropHeight = minOf(maxHeight * 0.6f, maxWidth / aspectRatio)
+            val cropWidth = cropHeight * aspectRatio
             Box(
                 Modifier
                     .size(width = cropWidth, height = cropHeight)

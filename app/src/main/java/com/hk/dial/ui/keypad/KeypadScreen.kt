@@ -4,7 +4,10 @@ package com.hk.dial.ui.keypad
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +71,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hk.dial.data.calllog.CallLogRepository
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.calls.DockClearance
 import com.hk.dial.ui.calls.LastDialed
@@ -84,7 +89,10 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioPopover
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private data class KeyDef(val digit: String, val letters: String = "")
@@ -111,6 +119,12 @@ fun KeypadScreen(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val prefs = remember { context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE) }
+    val keypadTonesEnabled = remember { prefs.getBoolean("keypad_tones", true) }
+    val hapticsEnabled = remember { prefs.getBoolean("haptics", true) }
+    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 70) }.getOrNull() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { runCatching { tone?.release() } } }
+    val scope = rememberCoroutineScope()
     val viewModel = remember { KeypadViewModel(context) }
     LaunchedEffect(Unit) { viewModel.start() }
     val state = viewModel.state
@@ -122,6 +136,14 @@ fun KeypadScreen(
     var clipboardRefresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { clipboardRefresh++ }
     val clipboardDigits = remember(clipboardRefresh) { readClipboardDigits(context) }
+
+    fun playKeyFeedback(digit: String) {
+        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (keypadTonesEnabled) {
+            val ch = digit.firstOrNull() ?: return
+            runCatching { tone?.startTone(dtmfTone(ch), 90) }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         BoxWithConstraints(
@@ -260,13 +282,14 @@ fun KeypadScreen(
                                     size = keySize,
                                     onClick = {
                                         selecting = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        playKeyFeedback(key.digit)
                                         viewModel.appendDigit(key.digit)
                                     },
                                     onLongClick = when (key.digit) {
                                         "0" -> ({
                                             selecting = false
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (keypadTonesEnabled) runCatching { tone?.startTone(ToneGenerator.TONE_DTMF_0, 90) }
                                             viewModel.appendDigit("+")
                                         })
                                         else -> null
@@ -295,10 +318,24 @@ fun KeypadScreen(
                                     .background(DialGreen)
                                     .clickable {
                                         selecting = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val target = state.number.ifBlank { LastDialed.number }
-                                        if (target.isBlank()) return@clickable
-                                        if (state.number.isBlank()) viewModel.setNumber(target)
+                                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (state.number.isBlank()) {
+                                            // Empty dialpad: load the last call (incoming or outgoing)
+                                            // into the input first, then a second tap places it.
+                                            scope.launch {
+                                                val last = withContext(Dispatchers.IO) {
+                                                    CallLogRepository(context).lastNumber()
+                                                }
+                                                if (last.isBlank()) {
+                                                    Toast.makeText(context, "No recent calls", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    LastDialed.number = last
+                                                    viewModel.setNumber(last)
+                                                }
+                                            }
+                                            return@clickable
+                                        }
+                                        val target = state.number
                                         val accounts = availableCallAccounts(context)
                                         if (accounts.size > 1) pendingNumber = target
                                         else placeCall(context, target, accounts.firstOrNull())
@@ -544,6 +581,8 @@ private fun BackspaceButton(
     onBackspace: () -> Boolean,
     onClear: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val hapticsEnabled = remember { context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE).getBoolean("haptics", true) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
@@ -551,7 +590,7 @@ private fun BackspaceButton(
     LaunchedEffect(pressed, interaction) {
         if (!pressed) return@LaunchedEffect
         delay(420)
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         val start = SystemClock.uptimeMillis()
         var interval = 95L
         while (true) {
@@ -674,4 +713,19 @@ private fun openNewContact(context: Context, number: String) {
         .putExtra("phone", number)
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }
+}
+
+private fun dtmfTone(digit: Char): Int = when (digit) {
+    '1' -> ToneGenerator.TONE_DTMF_1
+    '2' -> ToneGenerator.TONE_DTMF_2
+    '3' -> ToneGenerator.TONE_DTMF_3
+    '4' -> ToneGenerator.TONE_DTMF_4
+    '5' -> ToneGenerator.TONE_DTMF_5
+    '6' -> ToneGenerator.TONE_DTMF_6
+    '7' -> ToneGenerator.TONE_DTMF_7
+    '8' -> ToneGenerator.TONE_DTMF_8
+    '9' -> ToneGenerator.TONE_DTMF_9
+    '0' -> ToneGenerator.TONE_DTMF_0
+    '*' -> ToneGenerator.TONE_DTMF_S
+    else -> ToneGenerator.TONE_DTMF_P
 }

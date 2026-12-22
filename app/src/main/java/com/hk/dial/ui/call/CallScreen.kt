@@ -3,11 +3,12 @@ package com.hk.dial.ui.call
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallAudioState
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.hk.dial.data.recordings.CallRecordingStore
 import com.hk.dial.data.contacts.CallWallpaperStore
 import com.hk.dial.data.contacts.Contact
 import com.hk.dial.data.contacts.ContactsRepository
@@ -98,10 +100,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-
-private val EndCallRed = Color(0xFFFF453A)
-private val AnswerGreen = Color(0xFF34C759)
 
 /** In-call surface driven by the real Telecom calls from [CallRegistry]. */
 @Composable
@@ -157,6 +155,10 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     var entered by remember { mutableStateOf("") }
     var recording by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingStart by remember { mutableStateOf(0L) }
+    var recordingUri by remember { mutableStateOf<Uri?>(null) }
+    var recordingFd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
+    var autoRecordAttempted by remember { mutableStateOf(false) }
     var layerSize by remember { mutableStateOf(IntSize.Zero) }
     var showRolePrompt by remember { mutableStateOf(false) }
     var answering by remember { mutableStateOf(false) }
@@ -189,54 +191,129 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     }
 
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 70) }.getOrNull() }
+    val keypadTonesEnabled = remember { context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE).getBoolean("keypad_tones", true) }
     DisposableEffect(Unit) {
         onDispose {
             runCatching { tone?.release() }
             runCatching { recorder?.stop() }
             runCatching { recorder?.release() }
+            runCatching { recordingFd?.close() }
+            CallRecordingStore.discard(context, recordingUri)
         }
     }
 
     fun pressDigit(digit: Char) {
         entered += digit
         if (newCallMode) {
-            runCatching { tone?.startTone(dtmfTone(digit), 90) }
+            if (keypadTonesEnabled) runCatching { tone?.startTone(dtmfTone(digit), 90) }
         } else {
+            if (keypadTonesEnabled) runCatching { tone?.startTone(dtmfTone(digit), 90) }
             CallRegistry.playDtmf(call.call, digit)
         }
     }
 
     fun stopRecording() {
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
+        val activeRecorder = recorder ?: return
+        runCatching { activeRecorder.stop() }
+        runCatching { activeRecorder.release() }
+        runCatching { recordingFd?.close() }
+        val duration = (SystemClock.elapsedRealtime() - recordingStart).coerceAtLeast(0)
         recorder = null
+        recordingFd = null
         recording = false
+        recordingStart = 0L
+        recordingUri?.let { CallRecordingStore.finalize(context, it, duration) }
+        recordingUri = null
+        Toast.makeText(context, "Recording saved to Recordings", Toast.LENGTH_SHORT).show()
     }
 
     fun startRecording() {
-        val file = File(context.filesDir, "recordings/call_${System.currentTimeMillis()}.m4a")
-        val next = MediaRecorder(context)
-        val started = runCatching {
-            file.parentFile?.mkdirs()
-            next.setAudioSource(MediaRecorder.AudioSource.MIC)
-            next.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            next.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            next.setOutputFile(file.absolutePath)
-            next.prepare()
-            next.start()
+        val uri = CallRecordingStore.createPending(context, call.number)
+        if (uri == null) {
+            Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
+            return
         }
+        val descriptor = CallRecordingStore.openForWrite(context, uri)
+        if (descriptor == null) {
+            CallRecordingStore.discard(context, uri)
+            Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
+            return
+        }
+        recordingFd = descriptor
+        fun tryStart(source: Int, fd: ParcelFileDescriptor): MediaRecorder {
+            return MediaRecorder(context).apply {
+                setAudioSource(source)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setOutputFile(fd.fileDescriptor)
+                prepare()
+                start()
+            }
+        }
+
+        val started = runCatching { tryStart(MediaRecorder.AudioSource.VOICE_RECOGNITION, descriptor) }
+            .recoverCatching {
+                runCatching { descriptor.close() }
+                val fd2 = CallRecordingStore.openForWrite(context, uri)
+                    ?: throw IllegalStateException("Could not reopen recording file")
+                recordingFd = fd2
+                tryStart(MediaRecorder.AudioSource.MIC, fd2)
+            }
         if (started.isSuccess) {
-            recorder = next
+            recorder = started.getOrNull()
+            recordingUri = uri
+            recordingStart = SystemClock.elapsedRealtime()
             recording = true
+            Toast.makeText(context, "Recording started", Toast.LENGTH_SHORT).show()
         } else {
-            runCatching { next.release() }
+            runCatching { recordingFd?.close() }
+            CallRecordingStore.discard(context, uri)
+            recordingUri = null
+            recordingFd = null
             Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
         }
     }
 
-    val recordPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startRecording()
-        else Toast.makeText(context, "Microphone permission is needed", Toast.LENGTH_SHORT).show()
+    val recordPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        when {
+            result[Manifest.permission.RECORD_AUDIO] != true ->
+                Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_SHORT).show()
+            CallRecordingStore.storagePermissions().any { result[it] != true } ->
+                Toast.makeText(context, "Storage permission is needed to save recordings", Toast.LENGTH_SHORT).show()
+            else -> startRecording()
+        }
+    }
+
+    fun toggleRecording() {
+        if (recording) {
+            stopRecording()
+            return
+        }
+        when {
+            !CallRecordingStore.hasMicrophonePermission(context) -> {
+                Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_SHORT).show()
+                recordPermissions.launch(
+                    arrayOf(Manifest.permission.RECORD_AUDIO, *CallRecordingStore.storagePermissions())
+                )
+            }
+            !CallRecordingStore.hasStoragePermission(context) -> {
+                Toast.makeText(context, "Storage permission is needed to save recordings", Toast.LENGTH_SHORT).show()
+                recordPermissions.launch(CallRecordingStore.storagePermissions())
+            }
+            else -> startRecording()
+        }
+    }
+
+    val autoRecordEnabled = remember {
+        context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE).getBoolean("auto_record_calls", false)
+    }
+    LaunchedEffect(active, autoRecordEnabled) {
+        if (active && autoRecordEnabled && !recording && !autoRecordAttempted) {
+            autoRecordAttempted = true
+            if (CallRecordingStore.hasMicrophonePermission(context) && CallRecordingStore.hasStoragePermission(context)) {
+                startRecording()
+            }
+        }
     }
 
     fun openKeypad(addCall: Boolean) {
@@ -432,22 +509,13 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                             }
                         }
                         CallControl("pause.fill", "Hold", active = held) { CallRegistry.toggleHold(call.call) }
-                        CallControl("record.circle", "Record", active = recording) {
-                            if (recording) {
-                                stopRecording()
-                            } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                startRecording()
-                            } else {
-                                recordPermission.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
+                        CallControl("record.circle", "Record", active = recording) { toggleRecording() }
                     }
                     Spacer(Modifier.height(22.dp))
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         RoundCallButton(
                             symbol = "phone.down.fill",
                             label = "End call",
-                            color = EndCallRed,
                             size = 76.dp,
                             onClick = {
                                 stopRecording()
@@ -628,7 +696,6 @@ private fun DtmfPad(
             RoundCallButton(
                 symbol = "phone.down.fill",
                 label = "End call",
-                color = EndCallRed,
                 size = 76.dp,
                 onClick = onEndCall,
             )
@@ -708,6 +775,7 @@ private fun IncomingCallButtons(
     onDecline: () -> Unit,
     onAnswer: () -> Unit,
 ) {
+    val colors = LocalGlassColors.current
     val pulse = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -719,8 +787,8 @@ private fun IncomingCallButtons(
     val spread = 74.dp
     val drop = 72.dp
     Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
+        GlassSurface(
+            modifier = Modifier
                 .size(76.dp)
                 .graphicsLayer {
                     // At rest the red button sits left; on answer both slide to the
@@ -730,16 +798,16 @@ private fun IncomingCallButtons(
                     val s = pulse.value + progress * 0.08f
                     scaleX = s
                     scaleY = s
-                }
-                .clip(CircleShape)
-                .background(EndCallRed)
-                .clickable(onClick = onDecline),
-            contentAlignment = Alignment.Center,
+                },
+            shape = CircleShape,
+            emphasis = GlassEmphasis.Prominent,
+            navigationSurfaceColor = colors.destructive,
+            onClick = onDecline,
         ) {
             SfIcon("phone.down.fill", contentDescription = "Decline", size = 32.dp, tint = Color.White)
         }
-        Box(
-            Modifier
+        GlassSurface(
+            modifier = Modifier
                 .size(76.dp)
                 .graphicsLayer {
                     translationX = (1f - progress) * spread.toPx()
@@ -748,11 +816,12 @@ private fun IncomingCallButtons(
                     scaleX = s
                     scaleY = s
                     alpha = 1f - progress
-                }
-                .clip(CircleShape)
-                .background(AnswerGreen)
-                .clickable(enabled = progress < 0.4f, onClick = onAnswer),
-            contentAlignment = Alignment.Center,
+                },
+            shape = CircleShape,
+            emphasis = GlassEmphasis.Prominent,
+            navigationSurfaceColor = DialGreen,
+            enabled = progress < 0.4f,
+            onClick = onAnswer,
         ) {
             SfIcon("phone.fill", contentDescription = "Answer", size = 32.dp, tint = Color.White)
         }
@@ -763,17 +832,16 @@ private fun IncomingCallButtons(
 private fun RoundCallButton(
     symbol: String,
     label: String,
-    color: Color,
     size: androidx.compose.ui.unit.Dp = 76.dp,
     onClick: () -> Unit,
 ) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(color)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    val colors = LocalGlassColors.current
+    GlassSurface(
+        modifier = Modifier.size(size),
+        shape = CircleShape,
+        emphasis = GlassEmphasis.Prominent,
+        navigationSurfaceColor = colors.destructive,
+        onClick = onClick,
     ) {
         SfIcon(symbol, contentDescription = label, size = (size.value * 0.42f).dp, tint = Color.White)
     }

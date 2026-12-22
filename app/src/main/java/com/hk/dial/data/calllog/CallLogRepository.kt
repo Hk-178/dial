@@ -6,6 +6,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
+import android.provider.ContactsContract
 import android.database.Cursor
 import com.hk.dial.util.normalizePhoneNumber
 import kotlinx.coroutines.Dispatchers
@@ -34,11 +35,13 @@ class CallLogRepository(private val context: Context) {
     fun observeChanges(): Flow<Unit> = callbackFlow {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
+                invalidateCache()
                 trySend(Unit)
             }
         }
         runCatching {
             resolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
+            resolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
         }.onFailure {
             trySend(Unit)
             close()
@@ -51,6 +54,23 @@ class CallLogRepository(private val context: Context) {
         val entries = queryPage(limit, offset, null, null)
         if (offset == 0) firstPageCache = entries
         return entries
+    }
+
+    /** Most recent number in the call log, regardless of incoming/outgoing direction. */
+    suspend fun lastNumber(): String = withContext(Dispatchers.IO) {
+        val cursor = runCatching {
+            resolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER),
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC",
+            )
+        }.getOrNull() ?: return@withContext ""
+        cursor.use {
+            val column = it.getColumnIndex(CallLog.Calls.NUMBER)
+            if (column >= 0 && it.moveToFirst()) it.getString(column).orEmpty() else ""
+        }
     }
 
     /** Previous calls with the same number, newest first (used by the call info page). */

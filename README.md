@@ -1,30 +1,61 @@
-# Dial
+<p align="center">
+  <img src="docs/icon.png" width="120" alt="Dial icon" />
+</p>
 
-A glass dialer for Android: Kotlin + Jetpack Compose, styled after the Oppo ColorOS
-Phone/Contacts apps, with all glass effects from [Glasmio](https://github.com/NEORUAA/Glasmio).
+<h1 align="center">Dial</h1>
 
-Personal use only, not published on the Play Store.
+<p align="center">
+  An iOS-style glass dialer for Android, with call recording.
+</p>
 
-## Status
+<p align="center">
+  <img src="docs/screenshots/keypad.jpg" width="24%" alt="Keypad" />
+  <img src="docs/screenshots/recents.jpg" width="24%" alt="Recents" />
+  <img src="docs/screenshots/contacts.jpg" width="24%" alt="Contacts" />
+  <img src="docs/screenshots/ongoing-call.jpg" width="24%" alt="Ongoing call" />
+</p>
 
-Phase 1, milestone **M1**: app scaffold, dark-only theme, permissions onboarding, floating
-glass tab bar and page container. See [docs/M0-glasmio-mapping.md](docs/M0-glasmio-mapping.md)
-for the component mapping.
+## About
 
-## Build
+**Dial** is a personal Android phone app built with Kotlin and Jetpack Compose. It focuses on a clean iOS-inspired look with glass UI, while keeping the core dialer experience practical: keypad, recents, contacts, favourites, in-call controls, and call recording.
 
-Build inside the proot Ubuntu container (the Termux side has no Android SDK):
+This is a personal project (not published on the Play Store).
 
-```sh
-proot-distro login ubuntu -- bash -lc 'cd /data/data/ai.antigem/files/home/projects/dial &&
-  export ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk &&
-  ./gradlew :app:assembleRelease'
-```
+## Features
 
-- Release APK: `app/build/outputs/apk/release/app-release-unsigned.apk`
-- Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
+- **iOS-style dialer UI** — glass interface, floating tab dock, smooth motion, and dark iOS-inspired visuals.
+- **Keypad** — T9 contact suggestions, quick actions, and dial flow.
+- **Recents** — grouped call history, search, call details, and quick actions.
+- **Contacts & favourites** — contact list, favourites, contact details, edit flow, and photo support.
+- **In-call screen** — answer/decline, mute, speaker, keypad, add call, and ongoing call controls.
+- **Call recording** — record calls from the in-call screen, with a recordings list (play/delete) in Recents.
+- **Contact photos** — photo picker/crop flow and contact image support.
+- **Updates** — in-app GitHub release check and APK download/install flow.
 
-`glasmio-icons` ships the complete SF Symbols catalog (~80 MB). The
-`TrimSfSymbolAssets` task in `app/build.gradle.kts` keeps only the symbols the app and the
-Glasmio controls actually use. Symbols referenced inside Glasmio components are listed in
-`app/sf-symbols-library.txt`; app symbols are discovered from Kotlin string literals.
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/keypad.jpg" width="30%" alt="Keypad" />
+  <img src="docs/screenshots/recents.jpg" width="30%" alt="Recents" />
+  <img src="docs/screenshots/contacts.jpg" width="30%" alt="Contacts" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/contact-info.jpg" width="30%" alt="Contact info" />
+  <img src="docs/screenshots/ongoing-call.jpg" width="30%" alt="Ongoing call" />
+  <img src="docs/screenshots/call-recorder.jpg" width="30%" alt="Call recording" />
+</p>
+
+## Call recording note
+
+Call recording behavior depends on Android version, device, ROM, and call audio routing. Dial requests microphone/storage permissions and includes an Accessibility service option for better capture on some devices, but recording availability/quality is device-dependent.
+
+## Credits
+
+- [Glasmio](https://github.com/NEORUAA/Glasmio) — glass UI components/effects.
+- Jetpack Compose / AndroidX — app UI and platform APIs.
+- SF Symbols assets as bundled by Glasmio.
+
+## Docs
+
+- [CHANGELOG.md](CHANGELOG.md)
+- [ARCHITECTURE.md](ARCHITECTURE.md)

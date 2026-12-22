@@ -164,9 +164,9 @@ fun RootShell() {
                                 onSelectionChanged = { selection = it },
                                 clearSelectionTick = clearSelectionTick,
                                 onOpenSettings = { showSettings = true },
-                                onOpenContact = { group, resolvedPhoto ->
+                                onOpenContact = { group, resolvedPhoto, resolvedName ->
                                     detail = ContactDetailArgs(
-                                        name = group.name ?: group.number,
+                                        name = resolvedName ?: group.number,
                                         number = group.number,
                                         photoUri = resolvedPhoto ?: group.photoUri,
                                         call = CallDetail(

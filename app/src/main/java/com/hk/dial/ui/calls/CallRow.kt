@@ -50,11 +50,14 @@ fun CallRow(
     onLongClick: () -> Unit,
     onInfoClick: () -> Unit,
     resolvedPhotoUri: String? = null,
+    resolvedName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
     val context = LocalContext.current
-    val title = group.name ?: displayNumber(group.number)
+    // Prefer live contact name; if contact is gone, fall back to number (not stale cached name).
+    val displayNameResolved = resolvedName
+    val title = displayNameResolved ?: displayNumber(group.number)
     val rowBackground by animateColorAsState(
         targetValue = if (selected) colors.accent.copy(alpha = 0.14f) else Color.Transparent,
         animationSpec = tween(durationMillis = 180),
@@ -111,7 +114,7 @@ fun CallRow(
                     }
                 }
                 ContactAvatar(
-                    name = group.name,
+                    name = displayNameResolved,
                     number = group.number,
                     photoUri = resolvedPhotoUri ?: group.photoUri,
                     size = 44.dp,

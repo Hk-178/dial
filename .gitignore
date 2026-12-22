@@ -4,3 +4,6 @@ build/
 local.properties
 *.iml
 .kotlin/
+
+# local backups (do not commit)
+backup-assets/
