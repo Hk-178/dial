@@ -8,12 +8,8 @@
   An iOS-style glass dialer for Android, with call recording.
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/keypad.jpg" width="24%" alt="Keypad" />
-  <img src="docs/screenshots/recents.jpg" width="24%" alt="Recents" />
-  <img src="docs/screenshots/contacts.jpg" width="24%" alt="Contacts" />
-  <img src="docs/screenshots/ongoing-call.jpg" width="24%" alt="Ongoing call" />
-</p>
+
+
 
 ## About
 
