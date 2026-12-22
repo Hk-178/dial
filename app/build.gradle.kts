@@ -98,5 +98,7 @@ dependencies {
     implementation("io.github.neoruaa.glasmio:glasmio-ui:0.1.7")
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:0.1.7")
     implementation("io.github.neoruaa.glasmio:glasmio-icons:0.1.7")
+
+    testImplementation("junit:junit:4.13.2")
 }
 

@@ -35,7 +35,7 @@ import com.hk.dial.data.contacts.ContactWriter
 import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.calls.DockClearance
-import com.hk.dial.util.normalizePhoneNumber
+import com.hk.dial.search.ContactSearch
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -100,24 +100,31 @@ fun ContactsScreen(
     }
 
     val q = query.text.trim()
+    val searching = active && q.isNotEmpty()
     val filtered = remember(q, contacts, active) {
-        if (!active || q.isEmpty()) contacts else contacts.filter { c ->
-            c.name.contains(q, ignoreCase = true) || c.numbers.any { n ->
-                n.contains(q) || normalizePhoneNumber(n).contains(normalizePhoneNumber(q))
-            }
+        if (!searching) {
+            contacts
+        } else {
+            // Same engine as the keypad, so "Search for" shows the keypad's T9 results.
+            ContactSearch.search(contacts, q, limit = Int.MAX_VALUE).map { it.contact }
         }
     }
 
     // Sections are grouped off the main thread; the lazy list keeps stable keys and content types.
     var sections by remember { mutableStateOf<List<ContactSection>>(emptyList()) }
-    LaunchedEffect(filtered) {
+    LaunchedEffect(filtered, searching) {
         sections = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            filtered.groupBy { c ->
-                val ch = c.name.trim().firstOrNull()?.uppercaseChar()
-                if (ch != null && ch.isLetter()) ch.toString() else "#"
-            }.entries
-                .sortedWith(compareBy<Map.Entry<String, List<Contact>>> { it.key == "#" }.thenBy { it.key })
-                .map { ContactSection(it.key, it.value) }
+            if (searching) {
+                // Keep the search ranking instead of regrouping by letter.
+                listOf(ContactSection("", filtered))
+            } else {
+                filtered.groupBy { c ->
+                    val ch = c.name.trim().firstOrNull()?.uppercaseChar()
+                    if (ch != null && ch.isLetter()) ch.toString() else "#"
+                }.entries
+                    .sortedWith(compareBy<Map.Entry<String, List<Contact>>> { it.key == "#" }.thenBy { it.key })
+                    .map { ContactSection(it.key, it.value) }
+            }
         }
     }
 
@@ -255,12 +262,14 @@ private fun ContactSectionBlock(
 ) {
     val colors = LocalGlassColors.current
     Column {
-        Text(
-            text = section.letter,
-            style = IosTypography.caption1,
-            color = colors.secondaryContent,
-            modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp),
-        )
+        if (section.letter.isNotBlank()) {
+            Text(
+                text = section.letter,
+                style = IosTypography.caption1,
+                color = colors.secondaryContent,
+                modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp),
+            )
+        }
         GlasmioGroupedList {
             section.contacts.forEachIndexed { index, contact ->
                 ContactGroupedRow(

@@ -40,7 +40,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.BasicTextField
 import com.hk.dial.ui.components.DialText as Text
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
@@ -57,10 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -161,7 +157,6 @@ fun CallsScreen(
 
     var menuOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
-    var searchPageOpen by rememberSaveable { mutableStateOf(false) }
     var showRecordings by rememberSaveable { mutableStateOf(false) }
     val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -185,7 +180,6 @@ fun CallsScreen(
     Box(Modifier.fillMaxSize()) {
         Crossfade(
             targetState = when {
-            searchPageOpen -> "search"
             dialNumber.isNotEmpty() -> "dial"
             else -> "list"
         },
@@ -193,13 +187,6 @@ fun CallsScreen(
         label = "callsMode",
     ) { mode ->
         when (mode) {
-            "search" -> CallSearchPage(
-                onBack = { searchPageOpen = false },
-                onContactClick = { number ->
-                    searchPageOpen = false
-                    placeCall(context, number)
-                },
-            )
             "dial" -> DialResultsPage(
                 number = dialNumber,
                 matches = dialMatches,
@@ -471,140 +458,6 @@ private fun NoMatchActionRow(
         Spacer(Modifier.width(14.dp))
         Text(label, style = IosTypography.body, color = colors.content, modifier = Modifier.weight(1f))
         SfIcon("chevron.right", contentDescription = null, size = 14.dp, tint = colors.secondaryContent)
-    }
-}
-
-@Composable
-private fun CallSearchPage(
-    onBack: () -> Unit,
-    onContactClick: (String) -> Unit,
-) {
-    val context = LocalContext.current
-    val colors = LocalGlassColors.current
-    var query by rememberSaveable { mutableStateOf("") }
-    val contacts by ContactsRepository.get(context).contacts.collectAsState(initial = emptyList())
-    val loaded = true
-
-    val filtered = remember(query, contacts) {
-        val q = query.trim()
-        if (q.isEmpty()) emptyList()
-        else contacts.filter { contact ->
-            contact.name.contains(q, ignoreCase = true) ||
-                contact.numbers.any { it.contains(q) || normalizePhoneNumber(it).contains(normalizePhoneNumber(q)) }
-        }.take(100)
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-            .padding(top = 14.dp),
-    ) {
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .background(colors.elevatedBackground, RoundedCornerShape(22.dp))
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SfIcon("magnifyingglass", contentDescription = null, size = 16.dp, tint = colors.secondaryContent)
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text("Search contacts", style = IosTypography.body, color = colors.tertiaryContent)
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = IosTypography.body.copy(color = colors.content),
-                        cursorBrush = SolidColor(DialGreen),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    GlasmioIconButton(onClick = { query = "" }, size = 28.dp) {
-                        SfIcon("xmark.circle.fill", contentDescription = "Clear", size = 16.dp, tint = colors.secondaryContent)
-                    }
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Cancel",
-                style = IosTypography.body,
-                color = colors.content,
-                modifier = Modifier.clickable(onClick = onBack),
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "${contacts.size} contacts",
-            style = IosTypography.subheadline,
-            color = colors.secondaryContent,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-
-        when {
-            !loaded -> {}
-            query.isNotBlank() && filtered.isEmpty() -> {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        SfIcon("magnifyingglass", contentDescription = null, size = 72.dp, tint = colors.secondaryContent.copy(alpha = 0.45f))
-                        Spacer(Modifier.height(14.dp))
-                        Text("No results", style = IosTypography.title3, color = colors.secondaryContent)
-                    }
-                }
-            }
-            query.isNotBlank() -> {
-                LazyColumn(modifier = Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = DockClearance)) {
-                    items(filtered, key = { it.id }) { contact ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(60.dp)
-                                .clickable { onContactClick(contact.numbers.firstOrNull().orEmpty()) }
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ContactAvatar(name = contact.name, number = contact.numbers.firstOrNull().orEmpty(), photoUri = contact.photoUri, size = 44.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = highlightMatch(contact.name, query),
-                                style = IosTypography.body,
-                                color = colors.content,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-            else -> {
-                Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-private fun highlightMatch(name: String, query: String) = buildAnnotatedString {
-    append(name)
-    val q = query.trim()
-    if (q.isEmpty()) return@buildAnnotatedString
-    val lower = name.lowercase(Locale.getDefault())
-    val needle = q.lowercase(Locale.getDefault())
-    var start = lower.indexOf(needle)
-    while (start >= 0) {
-        addStyle(SpanStyle(color = DialGreen, fontWeight = FontWeight.SemiBold), start, (start + needle.length).coerceAtMost(name.length))
-        start = lower.indexOf(needle, start + needle.length)
     }
 }
 
