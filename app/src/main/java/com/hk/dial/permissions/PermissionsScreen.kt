@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hk.dial.theme.DialGreen
+import com.hk.dial.telecom.CallNotifications
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -47,6 +48,10 @@ fun PermissionsScreen(state: DialPermissionsState) {
     val roleManager = remember { context.getSystemService(RoleManager::class.java) }
     var isDefaultDialer by remember { mutableStateOf(runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)) }
     var requestPermissionsAfterRole by remember { mutableStateOf(false) }
+    var resumeTick by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        resumeTick++
+    }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefaultDialer = runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)
         if (requestPermissionsAfterRole) {
@@ -141,7 +146,7 @@ fun PermissionsScreen(state: DialPermissionsState) {
                         },
                     )
                 }
-                val overlayGranted = android.provider.Settings.canDrawOverlays(context)
+                val overlayGranted = remember(resumeTick) { android.provider.Settings.canDrawOverlays(context) }
                 GlasmioListRow(
                     title = "Display over other apps",
                     subtitle = "Show incoming call banner while you use your phone.",
@@ -159,6 +164,24 @@ fun PermissionsScreen(state: DialPermissionsState) {
                         runCatching {
                             context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
+                    }),
+                )
+                val fullScreenGranted = remember(resumeTick) { CallNotifications.canUseFullScreenIntent(context) }
+                GlasmioListRow(
+                    title = "Full-screen call alerts",
+                    subtitle = "Show incoming calls over the lock screen.",
+                    systemName = "bell.badge",
+                    showTopSeparator = true,
+                    trailing = {
+                        SfIcon(
+                            if (fullScreenGranted) "checkmark.circle.fill" else "circle",
+                            contentDescription = if (fullScreenGranted) "Granted" else "Not granted",
+                            size = 20.dp,
+                            tint = if (fullScreenGranted) DialGreen else colors.tertiaryContent,
+                        )
+                    },
+                    onClick = if (fullScreenGranted) null else ({
+                        CallNotifications.openFullScreenIntentSettings(context)
                     }),
                 )
             }

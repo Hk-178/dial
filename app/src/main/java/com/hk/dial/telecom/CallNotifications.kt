@@ -17,6 +17,8 @@ import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallAudioState
@@ -317,28 +319,42 @@ object CallNotifications {
         missed.getOrPut(key) { mutableListOf() }.add(MissedEntry(name, System.currentTimeMillis()))
         // Only the number that just missed is rebuilt; the others stay untouched.
         postMissedNumber(app, key)
-        postMissedSummary(app)
         // Telecom posts its own missed-call notification; ours supersedes it.
         cancelSystemMissedNotification(app)
     }
 
-    /** Removes Telecom's generic missed-call notification so it doesn't duplicate Dial's. */
+    /**
+     * Removes Telecom's generic missed-call notification so it doesn't duplicate Dial's.
+     * Telecom posts it around the same time as the disconnect callback, so retry.
+     */
     private fun cancelSystemMissedNotification(context: Context) {
-        val telecom = context.getSystemService(android.telecom.TelecomManager::class.java)
-        if (telecom == null) {
-            Log.e(TAG, "TelecomManager unavailable; cannot clear its missed-call notification")
-            return
+        val handler = Handler(Looper.getMainLooper())
+        val attempt = object : Runnable {
+            private var tries = 0
+            override fun run() {
+                val telecom = context.getSystemService(android.telecom.TelecomManager::class.java)
+                if (telecom == null) {
+                    Log.e(TAG, "TelecomManager unavailable; cannot clear its missed-call notification")
+                    return
+                }
+                try {
+                    telecom.cancelMissedCallsNotification()
+                    Log.i(TAG, "Cancelled Telecom's missed-call notification (attempt ${tries + 1})")
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Could not cancel Telecom's missed-call notification", t)
+                    return
+                }
+                tries++
+                if (tries < 2) handler.postDelayed(this, 1500)
+            }
         }
-        try {
-            telecom.cancelMissedCallsNotification()
-        } catch (t: Throwable) {
-            Log.e(TAG, "Could not cancel Telecom's missed-call notification", t)
-        }
+        handler.postDelayed(attempt, 500)
     }
 
     /** Removes a number's missed entry and notification (delete intent, call back, message). */
     fun removeMissed(context: Context, number: String) {
         val key = number.ifBlank { UNKNOWN_NUMBER }
+        Log.i(TAG, "Removing missed notification for $key")
         missed.remove(key)
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager == null) {
@@ -350,15 +366,16 @@ object CallNotifications {
         } catch (t: Throwable) {
             Log.e(TAG, "Could not cancel missed notification for $key", t)
         }
-        postMissedSummary(context)
     }
 
     /** Clears every missed-call notification; called when Recents is opened. */
     fun clearMissed(context: Context) {
+        Log.i(TAG, "Clearing missed notifications (${missed.size} tracked entries)")
         missed.clear()
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         try {
-            // Sweep posted notifications too, so stale ones survive a process restart.
+            // Sweep posted notifications too, so stale ones survive a process restart
+            // (4102 is the legacy group summary from older builds).
             manager.activeNotifications
                 ?.filter { it.id == MISSED_ID || it.id == MISSED_SUMMARY_ID }
                 ?.forEach { manager.cancel(it.tag, it.id) }
@@ -420,35 +437,9 @@ object CallNotifications {
                 )
             }
             manager.notify(missedTag(key), MISSED_ID, builder.build())
+            Log.i(TAG, "Posted missed call for $key (${entries.size} entries)")
         } catch (t: Throwable) {
             Log.e(TAG, "Posting missed-call notification for $key failed", t)
-        }
-    }
-
-    private fun postMissedSummary(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: run {
-            Log.e(TAG, "NotificationManager unavailable; cannot post missed summary")
-            return
-        }
-        try {
-            val total = missed.values.sumOf { it.size }
-            // A summary is only useful when several numbers are grouped; a single
-            // missed number already has its own notification.
-            if (total == 0 || missed.size <= 1) {
-                manager.cancel(MISSED_SUMMARY_ID)
-                return
-            }
-            val summary = Notification.Builder(context, CHANNEL_ID_MISSED)
-                .setSmallIcon(R.drawable.ic_call_notification)
-                .setContentTitle(if (total == 1) "1 missed call" else "$total missed calls")
-                .setGroup(MISSED_GROUP)
-                .setGroupSummary(true)
-                .setAutoCancel(true)
-                .setContentIntent(recentsIntent(context))
-                .build()
-            manager.notify(MISSED_SUMMARY_ID, summary)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Posting missed-call summary failed", t)
         }
     }
 

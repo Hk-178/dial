@@ -64,8 +64,9 @@ class MainActivity : ComponentActivity() {
             }
             else -> {
                 val number = intent.getStringExtra(CallNotifications.EXTRA_NUMBER).orEmpty()
-                CallNotifications.removeMissed(this, number)
                 val callBack = action == CallNotifications.ACTION_CALL_BACK
+                Log.i(TAG, "${if (callBack) "Call back" else "Message"} for $number from notification")
+                CallNotifications.removeMissed(this, number)
                 val uri = Uri.parse((if (callBack) "tel:" else "smsto:") + Uri.encode(number))
                 val target = Intent(if (callBack) Intent.ACTION_CALL else Intent.ACTION_SENDTO, uri)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
