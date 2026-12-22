@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioPopover
+import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -124,6 +126,8 @@ fun ContactEditScreen(
     var notes by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var showRemoveWallpaper by remember { mutableStateOf(false) }
+    var syncWallpaperPhoto by rememberSaveable { mutableStateOf(contactId?.let { CallWallpaperStore.isSynced(context, it) } == true) }
+    var pendingWallpaperPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var pendingPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var pendingPreview by remember { mutableStateOf<ImageBitmap?>(null) }
     var removePhoto by remember { mutableStateOf(false) }
@@ -161,7 +165,7 @@ fun ContactEditScreen(
     }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        openCrop(uri, wallpaper = false)
+        openCrop(uri, wallpaper = syncWallpaperPhoto)
     }
     val pickWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         openCrop(uri, wallpaper = true)
@@ -215,6 +219,11 @@ fun ContactEditScreen(
             }
             saving = false
             if (resultId != null) {
+                val pendingWp = pendingWallpaperPhoto
+                withContext(Dispatchers.IO) {
+                    if (pendingWp != null) CallWallpaperStore.save(context, resultId, pendingWp)
+                    CallWallpaperStore.setSynced(context, resultId, syncWallpaperPhoto)
+                }
                 val photoUri = withContext(Dispatchers.IO) { ContactWriter(context).photoUri(resultId) }
                 onSaved(nameParts.displayName, numbers.map { it.number }, photoUri)
             } else {
@@ -255,9 +264,10 @@ fun ContactEditScreen(
             GlasmioGroupedList {
                 GlasmioListRow(
                     title = "Contact photo",
-                    subtitle = if (preview != null) "Tap to change" else "No photo",
+                    subtitle = if (syncWallpaperPhoto) "Set by wallpaper & profile" else if (preview != null) "Tap to change" else "No photo",
                     showTopSeparator = false,
-                    onClick = { pickImage.launch("image/*") },
+                    enabled = !syncWallpaperPhoto,
+                    onClick = { if (!syncWallpaperPhoto) pickImage.launch("image/*") },
                     leading = {
                         Box(
                             Modifier
@@ -283,22 +293,33 @@ fun ContactEditScreen(
                 if (preview != null) {
                     GlasmioListRow(
                         title = "Remove photo",
+                        subtitle = if (syncWallpaperPhoto) "Disabled while synced" else null,
                         systemName = "trash",
+                        enabled = !syncWallpaperPhoto,
                         onClick = {
+                            if (syncWallpaperPhoto) return@GlasmioListRow
                             pendingPhoto = null
                             pendingPreview = null
                             removePhoto = true
                         },
                     )
                 }
-                if (contactId != null) {
+                GlasmioListRow(
+                    title = "Wallpaper & profile photo",
+                    subtitle = "Use one image for both (upper 60% for profile)",
+                    systemName = "link",
+                    trailing = {
+                        GlasmioSwitch(checked = syncWallpaperPhoto, onCheckedChange = { syncWallpaperPhoto = it })
+                    },
+                )
+                if (contactId != null || syncWallpaperPhoto) {
                     GlasmioListRow(
                         title = "Call wallpaper",
-                        subtitle = if (hasWallpaper) "Custom image" else "Uses contact photo",
+                        subtitle = if (hasWallpaper || pendingWallpaperPhoto != null) "Custom image" else "Uses contact photo",
                         systemName = "photo",
                         onClick = { pickWallpaper.launch("image/*") },
                     )
-                    if (hasWallpaper) {
+                    if (hasWallpaper || pendingWallpaperPhoto != null) {
                         GlasmioListRow(
                             title = "Remove call wallpaper",
                             systemName = "trash",
@@ -492,8 +513,13 @@ fun ContactEditScreen(
                     label = "Remove",
                     onClick = {
                         val id = contactId
-                        if (id != null) CallWallpaperStore.remove(context, id)
+                        if (id != null) {
+                            CallWallpaperStore.remove(context, id)
+                            CallWallpaperStore.setSynced(context, id, false)
+                        }
+                        pendingWallpaperPhoto = null
                         hasWallpaper = false
+                        syncWallpaperPhoto = false
                         showRemoveWallpaper = false
                     },
                     role = GlasmioAlertButtonRole.Destructive,
@@ -510,13 +536,28 @@ fun ContactEditScreen(
             if (source != null) {
                 ImageCropScreen(
                     source = source,
-                    aspectRatio = if (cropForWallpaper) screenAspect else 1f,
+                    aspectRatio = if (cropForWallpaper || syncWallpaperPhoto) screenAspect else 1f,
                     onCancel = { cropSource = null },
                     onDone = { bytes ->
-                        if (cropForWallpaper) {
+                        if (syncWallpaperPhoto) {
                             val id = contactId
                             if (id != null) {
                                 CallWallpaperStore.save(context, id, bytes)
+                            } else {
+                                pendingWallpaperPhoto = bytes
+                            }
+                            hasWallpaper = true
+                            val profileBytes = cropProfileFromWallpaper(bytes)
+                            pendingPhoto = profileBytes
+                            pendingPreview = BitmapFactory.decodeByteArray(profileBytes, 0, profileBytes.size)?.asImageBitmap()
+                            removePhoto = false
+                        } else if (cropForWallpaper) {
+                            val id = contactId
+                            if (id != null) {
+                                CallWallpaperStore.save(context, id, bytes)
+                                hasWallpaper = true
+                            } else {
+                                pendingWallpaperPhoto = bytes
                                 hasWallpaper = true
                             }
                         } else {
@@ -612,3 +653,23 @@ private fun encodeContactPhoto(context: Context, uri: Uri): Pair<ByteArray, Imag
     }
     bytes to bitmap.asImageBitmap()
 }.getOrNull()
+
+
+private fun cropProfileFromWallpaper(bytes: ByteArray): ByteArray {
+    val src = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
+    val w = src.width
+    val h = src.height
+    // Use upper 60% of the wallpaper image for profile, then center-square crop.
+    val topHeight = (h * 0.60f).toInt().coerceIn(1, h)
+    val region = android.graphics.Bitmap.createBitmap(src, 0, 0, w, topHeight)
+    val size = minOf(region.width, region.height)
+    val left = ((region.width - size) / 2).coerceAtLeast(0)
+    val top = ((region.height - size) / 2).coerceAtLeast(0)
+    val square = android.graphics.Bitmap.createBitmap(region, left, top, size, size)
+    val out = java.io.ByteArrayOutputStream()
+    square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+    if (region !== square) region.recycle()
+    if (square !== src) square.recycle()
+    if (src !== region) src.recycle()
+    return out.toByteArray()
+}

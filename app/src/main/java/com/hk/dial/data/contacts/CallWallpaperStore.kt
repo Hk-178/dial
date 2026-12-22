@@ -45,4 +45,16 @@ object CallWallpaperStore {
         if (contactId != null) read(context, contactId)?.let { return it }
         return readDefault(context)
     }
+
+    private fun syncFile(context: Context, contactId: Long): File =
+        File(File(context.filesDir, "call_wallpapers"), "$contactId.synced")
+
+    fun isSynced(context: Context, contactId: Long): Boolean = syncFile(context, contactId).exists()
+
+    fun setSynced(context: Context, contactId: Long, synced: Boolean) {
+        runCatching {
+            val f = syncFile(context, contactId)
+            if (synced) { f.parentFile?.mkdirs(); f.writeText("1") } else f.delete()
+        }
+    }
 }

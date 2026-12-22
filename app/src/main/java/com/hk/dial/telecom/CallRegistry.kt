@@ -90,11 +90,19 @@ object CallRegistry {
         service?.setAudioRoute(if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE)
     }
 
-    fun answer(call: Call) = runCatching { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
+    fun answer(call: Call) {
+        answeredCalls += call
+        runCatching { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
+    }
 
-    fun decline(call: Call) = runCatching { call.reject(false, null) }
+    fun decline(call: Call) {
+        answeredCalls += call // handled by user; don't classify as missed
+        runCatching { call.reject(false, null) }
+    }
 
-    fun end(call: Call) = runCatching { call.disconnect() }
+    fun end(call: Call) {
+        runCatching { call.disconnect() }
+    }
 
     fun toggleHold(call: Call) {
         runCatching { if (call.state == Call.STATE_HOLDING) call.unhold() else call.hold() }

@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.content.ComponentName
+import android.text.TextUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -143,3 +145,15 @@ private fun readGrantedPermissions(context: Context): Map<String, Boolean> =
     DialPermissions.associate {
         it.permission to (context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED)
     }
+
+fun isDialAccessibilityEnabled(context: Context): Boolean {
+    val expected = ComponentName(context, "com.hk.dial.telecom.CallRecordingAccessibilityService")
+    val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+    val splitter = TextUtils.SimpleStringSplitter(':')
+    splitter.setString(enabled)
+    while (splitter.hasNext()) {
+        val component = ComponentName.unflattenFromString(splitter.next()) ?: continue
+        if (component == expected) return true
+    }
+    return enabled.contains(context.packageName + "/.telecom.CallRecordingAccessibilityService")
+}
