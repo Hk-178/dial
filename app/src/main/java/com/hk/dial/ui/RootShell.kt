@@ -121,30 +121,6 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
                 !callPrefs.getBoolean("full_screen_prompt_shown", false),
         )
     }
-    if (showFullScreenPrompt) {
-        LaunchedEffect(Unit) { callPrefs.edit().putBoolean("full_screen_prompt_shown", true).apply() }
-        GlasmioAlertDialog(
-            visible = true,
-            title = "Full-screen call alerts",
-            message = "Allow Dial to show incoming calls over the lock screen? You can change this later in Settings.",
-            onDismissRequest = { showFullScreenPrompt = false },
-            buttons = listOf(
-                GlasmioAlertButtonSpec(
-                    "Not now",
-                    onClick = { showFullScreenPrompt = false },
-                    role = GlasmioAlertButtonRole.Cancel,
-                ),
-                GlasmioAlertButtonSpec(
-                    "Open settings",
-                    onClick = {
-                        showFullScreenPrompt = false
-                        CallNotifications.openFullScreenIntentSettings(context)
-                    },
-                    role = GlasmioAlertButtonRole.Default,
-                ),
-            ),
-        )
-    }
     LaunchedEffect(openRecentsRequest?.value) {
         if (openRecentsRequest?.value == true) {
             tab = DialTab.Recents
@@ -430,6 +406,32 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
                     shownCall?.let { call ->
                         CallScreen(call = call, onDismiss = {})
                     }
+                }
+
+                // Hosted here (inside GlasmioBackdropHost) so the glass alert can use the backdrop.
+                if (showFullScreenPrompt) {
+                    LaunchedEffect(Unit) { callPrefs.edit().putBoolean("full_screen_prompt_shown", true).apply() }
+                    GlasmioAlertDialog(
+                        visible = true,
+                        title = "Full-screen call alerts",
+                        message = "Allow Dial to show incoming calls over the lock screen? You can change this later in Settings.",
+                        onDismissRequest = { showFullScreenPrompt = false },
+                        buttons = listOf(
+                            GlasmioAlertButtonSpec(
+                                "Not now",
+                                onClick = { showFullScreenPrompt = false },
+                                role = GlasmioAlertButtonRole.Cancel,
+                            ),
+                            GlasmioAlertButtonSpec(
+                                "Open settings",
+                                onClick = {
+                                    showFullScreenPrompt = false
+                                    CallNotifications.openFullScreenIntentSettings(context)
+                                },
+                                role = GlasmioAlertButtonRole.Default,
+                            ),
+                        ),
+                    )
                 }
             }
         },
