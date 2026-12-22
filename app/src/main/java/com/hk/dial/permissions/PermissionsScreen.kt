@@ -77,6 +77,12 @@ fun PermissionsScreen(state: DialPermissionsState) {
                     style = IosTypography.subheadline,
                     color = colors.secondaryContent,
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "These permissions are required for the dialer to function. We don't collect data or upload it anywhere. Everything is stored only in your device.",
+                    style = IosTypography.footnote,
+                    color = colors.secondaryContent,
+                )
             }
             Column(
                 Modifier
@@ -135,6 +141,26 @@ fun PermissionsScreen(state: DialPermissionsState) {
                         },
                     )
                 }
+                val overlayGranted = android.provider.Settings.canDrawOverlays(context)
+                GlasmioListRow(
+                    title = "Display over other apps",
+                    subtitle = "Show incoming call banner while you use your phone.",
+                    systemName = "square.on.square",
+                    showTopSeparator = true,
+                    trailing = {
+                        SfIcon(
+                            if (overlayGranted) "checkmark.circle.fill" else "circle",
+                            contentDescription = if (overlayGranted) "Granted" else "Not granted",
+                            size = 20.dp,
+                            tint = if (overlayGranted) DialGreen else colors.tertiaryContent,
+                        )
+                    },
+                    onClick = if (overlayGranted) null else ({
+                        runCatching {
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }),
+                )
             }
         }
 

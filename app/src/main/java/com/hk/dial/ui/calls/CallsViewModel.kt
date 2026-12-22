@@ -16,7 +16,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class CallsUiState(
     val loading: Boolean = true,
@@ -32,67 +31,53 @@ data class CallsUiState(
 
 class CallsViewModel(context: Context) {
     private val appContext = context.applicationContext
-    private val repository = CallLogRepository(appContext)
+    private val repository = CallLogRepository.get(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observeJob: Job? = null
 
-    private val pageSize = 100
-    private val cachedFirstPage = CallLogRepository.cachedFirstPage()
-
-    // Seed from the last first page so switching back to Recents paints immediately;
-    // the content observer then refreshes it in the background.
     var state by mutableStateOf(
-        if (cachedFirstPage.isNullOrEmpty()) {
-            CallsUiState()
-        } else {
-            CallsUiState(
-                loading = false,
-                entries = cachedFirstPage,
-                groups = groupCalls(cachedFirstPage),
-                endReached = cachedFirstPage.size < pageSize,
-            )
-        }
+        CallsUiState(
+            loading = repository.entries.value.isEmpty(),
+            entries = repository.entries.value,
+            groups = groupCalls(repository.entries.value),
+            endReached = repository.endReached.value,
+        )
     )
         private set
 
     fun start() {
         if (observeJob != null) return
         observeJob = scope.launch {
-            repository.observeChanges().collectLatest {
-                refresh()
+            repository.entries.collectLatest { entries ->
+                state = state.copy(
+                    loading = false,
+                    entries = entries,
+                    groups = groupCalls(entries),
+                    endReached = repository.endReached.value,
+                )
             }
         }
+        scope.launch {
+            repository.loading.collectLatest { loading ->
+                state = state.copy(loading = loading && state.entries.isEmpty())
+            }
+        }
+        scope.launch {
+            repository.endReached.collectLatest { endReached ->
+                state = state.copy(endReached = endReached)
+            }
+        }
+        repository.requestRefresh()
     }
 
     fun refresh() {
-        scope.launch {
-            state = state.copy(loading = state.entries.isEmpty())
-            val loaded = runCatching { repository.query(limit = pageSize, offset = 0) }.getOrDefault(emptyList())
-            state = state.copy(
-                loading = false,
-                entries = loaded,
-                groups = groupCalls(loaded),
-                endReached = loaded.size < pageSize,
-            )
-        }
+        repository.requestRefresh()
     }
 
     fun loadMore() {
         val current = state
         if (current.loading || current.endReached || current.query.isNotBlank()) return
-        scope.launch {
-            val more = repository.query(limit = pageSize, offset = current.entries.size)
-            if (more.isEmpty()) {
-                state = state.copy(endReached = true)
-            } else {
-                val merged = current.entries + more
-                state = state.copy(
-                    entries = merged,
-                    groups = groupCalls(merged),
-                    endReached = more.size < pageSize,
-                )
-            }
-        }
+        scope.launch { repository.loadMore() }
     }
 
     fun toggleMissed() {
@@ -141,7 +126,6 @@ class CallsViewModel(context: Context) {
         scope.launch {
             repository.deleteByIds(ids)
             clearSelection()
-            refresh()
         }
     }
 

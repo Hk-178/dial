@@ -140,7 +140,86 @@ class ContactWriter(private val context: Context) {
 
         touchAggregate(contactId)
         true
+    }.onFailure {
+        android.util.Log.e("ContactWriter", "save failed", it)
     }.getOrDefault(false)
+
+    fun create(
+        nameParts: ContactNameParts,
+        numbers: List<EditableNumber>,
+        emails: List<String>,
+        ringtone: String?,
+        notes: String,
+        photo: ByteArray? = null,
+    ): Long? = runCatching {
+        val rawUri = resolver.insert(RawContacts.CONTENT_URI, ContentValues()) ?: return@runCatching null
+        val rawId = ContentUris.parseId(rawUri)
+        if (rawId <= 0) return@runCatching null
+
+        val displayName = nameParts.displayName
+        if (displayName.isNotBlank() || nameParts.first.isNotBlank() || nameParts.last.isNotBlank()) {
+            resolver.insert(Data.CONTENT_URI, ContentValues().apply {
+                put(Data.RAW_CONTACT_ID, rawId)
+                put(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
+                put(StructuredName.GIVEN_NAME, nameParts.first)
+                put(StructuredName.MIDDLE_NAME, nameParts.middle)
+                put(StructuredName.FAMILY_NAME, nameParts.last)
+                put(StructuredName.DISPLAY_NAME, displayName)
+            })
+        }
+        numbers.filter { it.number.isNotBlank() }.forEach { number ->
+            resolver.insert(Data.CONTENT_URI, ContentValues().apply {
+                put(Data.RAW_CONTACT_ID, rawId)
+                put(Data.MIMETYPE, Phone.CONTENT_ITEM_TYPE)
+                put(Phone.NUMBER, number.number)
+                put(Phone.TYPE, number.type)
+            })
+        }
+        emails.filter { it.isNotBlank() }.forEach { email ->
+            resolver.insert(Data.CONTENT_URI, ContentValues().apply {
+                put(Data.RAW_CONTACT_ID, rawId)
+                put(Data.MIMETYPE, Email.CONTENT_ITEM_TYPE)
+                put(Email.ADDRESS, email)
+                put(Email.TYPE, Email.TYPE_MOBILE)
+            })
+        }
+        if (notes.isNotBlank()) {
+            resolver.insert(Data.CONTENT_URI, ContentValues().apply {
+                put(Data.RAW_CONTACT_ID, rawId)
+                put(Data.MIMETYPE, Note.CONTENT_ITEM_TYPE)
+                put(Note.NOTE, notes)
+            })
+        }
+        if (photo != null) {
+            resolver.insert(Data.CONTENT_URI, ContentValues().apply {
+                put(Data.RAW_CONTACT_ID, rawId)
+                put(Data.MIMETYPE, Photo.CONTENT_ITEM_TYPE)
+                put(Photo.PHOTO, photo)
+                put(Photo.IS_SUPER_PRIMARY, 1)
+            })
+        }
+        if (ringtone != null) {
+            resolver.update(
+                ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawId),
+                ContentValues().apply { put(RawContacts.CUSTOM_RINGTONE, ringtone) },
+                null,
+                null,
+            )
+        }
+
+        // resolve aggregate contact id
+        val contactId = resolver.query(
+            RawContacts.CONTENT_URI,
+            arrayOf(RawContacts.CONTACT_ID),
+            "${RawContacts._ID} = ?",
+            arrayOf(rawId.toString()),
+            null,
+        )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: rawId
+        touchAggregate(contactId)
+        contactId
+    }.onFailure {
+        android.util.Log.e("ContactWriter", "create failed", it)
+    }.getOrNull()
 
     private fun rawIds(contactId: Long): List<Long> {
         val ids = mutableListOf<Long>()
@@ -418,4 +497,38 @@ class ContactWriter(private val context: Context) {
             null,
         )
     }
+
+    fun listCustomRingtones(): List<Pair<Long, String>> {
+        val out = linkedMapOf<Long, String>()
+        resolver.query(
+            RawContacts.CONTENT_URI,
+            arrayOf(RawContacts.CONTACT_ID, RawContacts.CUSTOM_RINGTONE),
+            "${RawContacts.CUSTOM_RINGTONE} IS NOT NULL AND ${RawContacts.CUSTOM_RINGTONE} != ''",
+            null,
+            null,
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(RawContacts.CONTACT_ID)
+            val ringCol = cursor.getColumnIndex(RawContacts.CUSTOM_RINGTONE)
+            while (cursor.moveToNext()) {
+                val id = if (idCol >= 0) cursor.getLong(idCol) else continue
+                val ring = if (ringCol >= 0) cursor.getString(ringCol).orEmpty() else continue
+                if (id > 0 && ring.isNotBlank()) out[id] = ring
+            }
+        }
+        return out.map { it.key to it.value }
+    }
+
+    fun clearCustomRingtone(contactId: Long): Boolean = runCatching {
+        val rawIds = rawIds(contactId)
+        rawIds.forEach { rawId ->
+            resolver.update(
+                ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawId),
+                ContentValues().apply { putNull(RawContacts.CUSTOM_RINGTONE) },
+                null,
+                null,
+            )
+        }
+        touchAggregate(contactId)
+        true
+    }.getOrDefault(false)
 }

@@ -55,21 +55,12 @@ fun FavouritesScreen(
     var selectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
 
-    var refreshKey by remember { mutableStateOf(0) }
-    androidx.compose.runtime.DisposableEffect(context) {
-        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { refreshKey++ }
+    val repo = remember { ContactsRepository.get(context) }
+    LaunchedEffect(repo) {
+        repo.contacts.collect { list ->
+            contacts = list.filter { it.starred }
+            loaded = true
         }
-        runCatching {
-            context.contentResolver.registerContentObserver(android.provider.ContactsContract.Contacts.CONTENT_URI, true, observer)
-        }
-        onDispose { runCatching { context.contentResolver.unregisterContentObserver(observer) } }
-    }
-    LaunchedEffect(refreshKey) {
-        contacts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList()).filter { it.starred }
-        }
-        loaded = true
     }
 
     LaunchedEffect(clearSelectionTick) {

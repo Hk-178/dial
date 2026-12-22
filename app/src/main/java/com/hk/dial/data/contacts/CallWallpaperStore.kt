@@ -7,6 +7,8 @@ import java.io.File
 object CallWallpaperStore {
     private fun file(context: Context, contactId: Long): File =
         File(File(context.filesDir, "call_wallpapers"), "$contactId.jpg")
+    private fun defaultFile(context: Context): File =
+        File(File(context.filesDir, "call_wallpapers"), "default.jpg")
 
     fun has(context: Context, contactId: Long): Boolean = file(context, contactId).exists()
 
@@ -21,5 +23,26 @@ object CallWallpaperStore {
 
     fun remove(context: Context, contactId: Long) {
         runCatching { file(context, contactId).delete() }
+    }
+
+    fun hasDefault(context: Context): Boolean = defaultFile(context).exists()
+
+    fun saveDefault(context: Context, bytes: ByteArray): Boolean = runCatching {
+        defaultFile(context).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+        true
+    }.getOrDefault(false)
+
+    fun readDefault(context: Context): ByteArray? = runCatching {
+        defaultFile(context).takeIf { it.exists() }?.readBytes()
+    }.getOrNull()
+
+    fun removeDefault(context: Context) {
+        runCatching { defaultFile(context).delete() }
+    }
+
+    /** Contact-specific wallpaper, falling back to default. */
+    fun readForContact(context: Context, contactId: Long?): ByteArray? {
+        if (contactId != null) read(context, contactId)?.let { return it }
+        return readDefault(context)
     }
 }

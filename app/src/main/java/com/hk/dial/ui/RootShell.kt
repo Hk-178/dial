@@ -102,6 +102,10 @@ private const val KEY_LAST_TAB = "last_tab"
 @Composable
 fun RootShell() {
     val context = LocalContext.current
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
+        com.hk.dial.data.calllog.CallLogRepository.get(context).requestRefresh()
+    }
     var tab by rememberSaveable { mutableStateOf(DialTab.Keypad) }
     var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
     var selection by remember { mutableStateOf(SelectionBarState()) }
@@ -164,11 +168,9 @@ fun RootShell() {
                                 onSelectionChanged = { selection = it },
                                 clearSelectionTick = clearSelectionTick,
                                 onOpenSettings = { showSettings = true },
-                                onOpenContact = { group, resolvedPhoto, resolvedName ->
+                                onOpenContact = { group, _, _ ->
                                     detail = ContactDetailArgs(
-                                        name = resolvedName ?: group.number,
                                         number = group.number,
-                                        photoUri = resolvedPhoto ?: group.photoUri,
                                         call = CallDetail(
                                             label = when {
                                                 group.isMissed -> "Missed call"
@@ -194,6 +196,9 @@ fun RootShell() {
                                 onOpenContactsSearch = { query ->
                                     contactsSearchPrefill = query
                                     selectTab(DialTab.Contacts)
+                                },
+                                onAddContact = { number ->
+                                    detail = ContactDetailArgs(number = number, startEditing = true)
                                 },
                             )
                         }
@@ -377,11 +382,6 @@ fun RootShell() {
 }
 
 private fun Contact.toDetailArgs() = ContactDetailArgs(
-    name = name,
-    number = numbers.firstOrNull().orEmpty(),
-    photoUri = photoUri,
-    numbers = numbers,
     contactId = id,
-    lookupKey = lookupKey,
-    starred = starred,
+    number = numbers.firstOrNull().orEmpty(),
 )

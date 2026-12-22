@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -132,18 +133,16 @@ fun CallsScreen(
     }
     val groups = remember(state) { viewModel.visibleGroups() }
     val sections = remember(groups) { buildCallSections(groups) }
-    // The call log's cached photo/name can be stale after contact edits; prefer live contacts.
-    var contactPhotos by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var contactNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(groups) {
-        val contacts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
-        }
-        contactPhotos = contacts.flatMap { contact ->
+    // Source of truth: live contacts from app-wide repository.
+    val contacts by ContactsRepository.get(context).contacts.collectAsState(initial = emptyList())
+    val contactPhotos = remember(contacts) {
+        contacts.flatMap { contact ->
             val photo = contact.photoUri ?: return@flatMap emptyList()
             contact.numbers.map { normalizePhoneNumber(it) to photo }
         }.toMap()
-        contactNames = contacts.flatMap { contact ->
+    }
+    val contactNames = remember(contacts) {
+        contacts.flatMap { contact ->
             contact.numbers.map { normalizePhoneNumber(it) to contact.name }
         }.filter { it.second.isNotBlank() }.toMap()
     }
@@ -481,13 +480,8 @@ private fun CallSearchPage(
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     var query by rememberSaveable { mutableStateOf("") }
-    var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
-    var loaded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        contacts = runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
-        loaded = true
-    }
+    val contacts by ContactsRepository.get(context).contacts.collectAsState(initial = emptyList())
+    val loaded = true
 
     val filtered = remember(query, contacts) {
         val q = query.trim()
@@ -670,6 +664,7 @@ private fun RecordingsPage(onClose: () -> Unit) {
     var isPlaying by remember { mutableStateOf(false) }
     var position by remember { mutableIntStateOf(0) }
     var playerDuration by remember { mutableIntStateOf(0) }
+    var pendingDelete by remember { mutableStateOf<Recording?>(null) }
 
     fun reload() {
         recordings = CallRecordingStore.list(context)
@@ -690,10 +685,26 @@ private fun RecordingsPage(onClose: () -> Unit) {
     }
 
     fun play(item: Recording) {
-        if (playingUri == item.uri && isPlaying) {
-            runCatching { player?.pause() }
-            isPlaying = false
-            return
+        val existing = player
+        if (playingUri == item.uri && existing != null) {
+            if (isPlaying) {
+                runCatching { existing.pause() }
+                position = runCatching { existing.currentPosition }.getOrDefault(position)
+                isPlaying = false
+                return
+            }
+            // Paused or completed: resume/replay on the same player.
+            val ended = playerDuration > 0 && position >= playerDuration - 50
+            if (ended) {
+                runCatching { existing.seekTo(0) }
+                position = 0
+            }
+            val resumed = runCatching {
+                existing.start()
+                isPlaying = true
+            }
+            if (resumed.isSuccess) return
+            // Fall through to recreate if resume failed.
         }
         runCatching { player?.stop() }
         runCatching { player?.release() }
@@ -701,7 +712,7 @@ private fun RecordingsPage(onClose: () -> Unit) {
         player = media
         playingUri = item.uri
         position = 0
-        playerDuration = (item.durationMillis / 1000L).toInt().coerceAtLeast(1)
+        playerDuration = item.durationMillis.toInt().coerceAtLeast(1)
         isPlaying = false
         val started = runCatching {
             media.setDataSource(context, item.uri)
@@ -713,6 +724,7 @@ private fun RecordingsPage(onClose: () -> Unit) {
             media.setOnCompletionListener {
                 isPlaying = false
                 position = 0
+                runCatching { media.seekTo(0) }
             }
             media.prepareAsync()
         }
@@ -779,18 +791,40 @@ private fun RecordingsPage(onClose: () -> Unit) {
                             } else {
                                 0f
                             },
-                            elapsed = if (playingUri == item.uri) position else 0,
+                            elapsed = if (playingUri == item.uri) position / 1000 else 0,
                             total = (item.durationMillis / 1000L).toInt(),
                             showTopSeparator = index > 0,
                             onToggle = { expanded = if (expanded == item.uri) null else item.uri },
                             onPlay = { play(item) },
-                            onDelete = { delete(item) },
+                            onDelete = { pendingDelete = item },
                         )
                     }
                 }
             }
         }
     }
+
+    GlasmioAlertDialog(
+        visible = pendingDelete != null,
+        title = "Delete recording?",
+        message = "This recording will be deleted.",
+        onDismissRequest = { pendingDelete = null },
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = "Cancel",
+                onClick = { pendingDelete = null },
+                role = GlasmioAlertButtonRole.Cancel,
+            ),
+            GlasmioAlertButtonSpec(
+                label = "Delete",
+                onClick = {
+                    pendingDelete?.let { delete(it) }
+                    pendingDelete = null
+                },
+                role = GlasmioAlertButtonRole.Destructive,
+            ),
+        ),
+    )
 }
 
 @Composable

@@ -25,10 +25,9 @@ class DialInCallService : InCallService() {
         super.onCallAdded(call)
         CallRegistry.add(call)
         if (call.details?.callDirection == Call.Details.DIRECTION_INCOMING && call.state == Call.STATE_RINGING) {
-            // Ringing calls start as a notification; tapping it (or the full-screen intent)
-            // brings the Compose call surface forward through MainActivity.
-            IncomingCallNotification.show(this, call)
+            showIncoming(call)
         } else {
+            IncomingCallOverlay.dismiss(this)
             showCallUi()
         }
     }
@@ -36,7 +35,31 @@ class DialInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
         IncomingCallNotification.dismiss(this)
+        IncomingCallOverlay.dismiss(this)
         CallRegistry.remove(call)
+    }
+
+    private fun showIncoming(call: Call) {
+        val km = getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val locked = km?.isKeyguardLocked == true
+        val power = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val interactive = power?.isInteractive == true
+        val canOverlay = IncomingCallOverlay.canShow(this)
+        val details = call.details
+        val number = details?.handle?.schemeSpecificPart.orEmpty()
+        val name = details?.contactDisplayName?.toString()?.takeIf { it.isNotBlank() }
+            ?: details?.callerDisplayName?.takeIf { it.isNotBlank() }
+
+        val useOverlay = interactive && !locked && canOverlay
+        if (useOverlay) {
+            IncomingCallOverlay.show(this, number, name, isWifi = false)
+            // Keep a proper CallStyle incoming notification in shade/panel (no duplicate full-screen banner).
+            IncomingCallNotification.show(this, call, fullScreen = false)
+        } else {
+            IncomingCallOverlay.dismiss(this)
+            // Locked/screen off/no overlay permission: rely on CallStyle + full-screen intent.
+            IncomingCallNotification.show(this, call, fullScreen = true)
+        }
     }
 
     override fun onCallAudioStateChanged(audioState: CallAudioState?) {

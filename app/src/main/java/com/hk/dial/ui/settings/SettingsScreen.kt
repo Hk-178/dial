@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -97,6 +100,12 @@ fun SettingsScreen(onBack: () -> Unit) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var formatMenuExpanded by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showLogs by remember { mutableStateOf(false) }
+    var showPermissions by remember { mutableStateOf(false) }
+    var showRingtones by remember { mutableStateOf(false) }
+    var defaultWallpaper by remember { mutableStateOf(com.hk.dial.data.contacts.CallWallpaperStore.hasDefault(context)) }
+    var wallpaperCropSource by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var showRemoveDefaultWallpaper by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var downloading by remember { mutableStateOf(false) }
@@ -108,6 +117,16 @@ fun SettingsScreen(onBack: () -> Unit) {
     var isDefaultDialer by remember { mutableStateOf(runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefaultDialer = runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)
+    }
+    val pickWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: android.net.Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                android.graphics.BitmapFactory.decodeStream(input)?.asImageBitmap()
+            }
+        }.onSuccess { bmp ->
+            if (bmp != null) wallpaperCropSource = bmp
+        }
     }
     val notificationPriority = remember(context) {
         IncomingCallNotification.ensureChannel(context)
@@ -175,7 +194,10 @@ fun SettingsScreen(onBack: () -> Unit) {
             .onFailure { Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show() }
     }
 
-    BackHandler(enabled = showAbout) { showAbout = false }
+    BackHandler(enabled = showRingtones) { showRingtones = false }
+    BackHandler(enabled = showPermissions) { showPermissions = false }
+    BackHandler(enabled = showLogs) { showLogs = false }
+    BackHandler(enabled = showAbout && !showLogs) { showAbout = false }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -356,13 +378,72 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
+            DialText("Ringtone", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            GlasmioGroupedList {
+                GlasmioListRow(
+                    title = "System ringtone",
+                    subtitle = "Open system sound settings",
+                    systemName = "speaker.wave.2",
+                    showTopSeparator = false,
+                    onClick = { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } },
+                )
+                GlasmioListRow(
+                    title = "Custom contact ringtones",
+                    subtitle = "Contacts with a custom ringtone",
+                    systemName = "music.note",
+                    showTopSeparator = true,
+                    onClick = { showRingtones = true },
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            DialText("Wallpaper", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            GlasmioGroupedList {
+                GlasmioListRow(
+                    title = "Default call wallpaper",
+                    subtitle = if (defaultWallpaper) "Applied to contacts without custom wallpaper" else "Choose a wallpaper for calls",
+                    systemName = "photo",
+                    showTopSeparator = false,
+                    onClick = { pickWallpaper.launch("image/*") },
+                )
+                if (defaultWallpaper) {
+                    GlasmioListRow(
+                        title = "Remove default wallpaper",
+                        systemName = "trash",
+                        showTopSeparator = true,
+                        onClick = { showRemoveDefaultWallpaper = true },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            DialText("Permissions", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            GlasmioGroupedList {
+                GlasmioListRow(
+                    title = "App permissions",
+                    subtitle = "Check required permissions and access",
+                    systemName = "checkmark.shield",
+                    showTopSeparator = false,
+                    onClick = { showPermissions = true },
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
             DialText("About", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
             GlasmioGroupedList {
                 GlasmioListRow(
                     title = "About",
                     subtitle = "Version, credits, and licences",
+                    systemName = "info.circle",
                     showTopSeparator = false,
                     onClick = { showAbout = true },
+                )
+                GlasmioListRow(
+                    title = "Crash & logs",
+                    subtitle = "Copy crash log or logcat",
+                    systemName = "doc.text.magnifyingglass",
+                    showTopSeparator = true,
+                    onClick = { showLogs = true },
                 )
             }
         }
@@ -373,6 +454,45 @@ fun SettingsScreen(onBack: () -> Unit) {
             exit = slideOutHorizontally { it } + fadeOut(),
         ) {
             AboutPage(onClose = { showAbout = false })
+        }
+
+        AnimatedVisibility(
+            visible = showLogs,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
+        ) {
+            LogsPage(onClose = { showLogs = false })
+        }
+
+        AnimatedVisibility(
+            visible = showRingtones,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
+        ) {
+            CustomRingtonesPage(onClose = { showRingtones = false })
+        }
+
+        AnimatedVisibility(
+            visible = showPermissions,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
+        ) {
+            PermissionsPage(onClose = { showPermissions = false })
+        }
+
+        val wallpaperSource = wallpaperCropSource
+        if (wallpaperSource != null) {
+            val screenAspect = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.toFloat() }
+            com.hk.dial.ui.components.ImageCropScreen(
+                source = wallpaperSource,
+                aspectRatio = screenAspect,
+                onCancel = { wallpaperCropSource = null },
+                onDone = { bytes ->
+                    com.hk.dial.data.contacts.CallWallpaperStore.saveDefault(context, bytes)
+                    defaultWallpaper = true
+                    wallpaperCropSource = null
+                },
+            )
         }
     }
 
@@ -387,6 +507,29 @@ fun SettingsScreen(onBack: () -> Unit) {
             onInstall = { file -> installApk(file) },
         )
     }
+
+    GlasmioAlertDialog(
+        visible = showRemoveDefaultWallpaper,
+        title = "Remove default wallpaper?",
+        message = "This will remove the default call wallpaper. Contacts with custom wallpapers will keep them.",
+        onDismissRequest = { showRemoveDefaultWallpaper = false },
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = "Cancel",
+                onClick = { showRemoveDefaultWallpaper = false },
+                role = GlasmioAlertButtonRole.Cancel,
+            ),
+            GlasmioAlertButtonSpec(
+                label = "Remove",
+                onClick = {
+                    com.hk.dial.data.contacts.CallWallpaperStore.removeDefault(context)
+                    defaultWallpaper = false
+                    showRemoveDefaultWallpaper = false
+                },
+                role = GlasmioAlertButtonRole.Destructive,
+            ),
+        ),
+    )
 
     GlasmioAlertDialog(
         visible = updateAlert != null,
@@ -485,12 +628,35 @@ private fun AboutPage(onClose: () -> Unit) {
         GlasmioGroupedList {
             GlasmioListRow(
                 title = "Made by",
-                detail = "HK",
+                detail = "HK-178",
+                systemName = "link",
                 showTopSeparator = false,
+                onClick = {
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/Hk-178")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                },
             )
             GlasmioListRow(
                 title = "Built with",
                 subtitle = "Kotlin, Jetpack Compose, and Glasmio",
+                systemName = "hammer",
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+        DialText("Source code", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        GlasmioGroupedList {
+            GlasmioListRow(
+                title = "GitHub",
+                subtitle = "github.com/Hk-178/dial",
+                systemName = "chevron.left.forwardslash.chevron.right",
+                showTopSeparator = false,
+                onClick = {
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/Hk-178/dial")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                },
             )
         }
 
@@ -529,7 +695,7 @@ private fun UpdateSheet(
 
     GlasmioBottomSheet(
         onDismissRequest = onDismiss,
-        skipPartiallyExpanded = false,
+        fitContent = true,
         title = when (state) {
             is UpdateState.Checking -> "Checking for updates"
             is UpdateState.UpToDate -> "You're up to date"
@@ -579,7 +745,7 @@ private fun UpdateSheet(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
+                            .heightIn(max = 260.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(colors.container.copy(alpha = 0.35f))
                             .verticalScroll(rememberScrollState())
@@ -689,4 +855,302 @@ private fun ReleaseNotesText(markdown: String) {
             }
         }
     }
+}
+
+@Composable
+private fun LogsPage(onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colors = LocalGlassColors.current
+    var crashLog by remember { mutableStateOf(com.hk.dial.data.logs.CrashLogStore.read(context)) }
+    var logcat by remember { mutableStateOf("Tap \"Load logcat\" to fetch recent logs.") }
+    var loading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun copy(text: String, label: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = DockClearance + 24.dp),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlasmioIconButton(onClick = onClose) {
+                SfIcon("chevron.left", contentDescription = "Back", size = 18.dp, tint = colors.content)
+            }
+            Spacer(Modifier.width(12.dp))
+            DialText("Crash & logs", style = IosTypography.largeTitle, color = colors.content)
+        }
+
+        Spacer(Modifier.height(20.dp))
+        DialText("Crash log", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        GlasmioGroupedList {
+            GlasmioListRow(
+                title = "Copy crash log",
+                subtitle = if (crashLog.isBlank()) "No crash recorded" else "Last crash saved",
+                systemName = "doc.on.doc",
+                showTopSeparator = false,
+                onClick = { copy(crashLog.ifBlank { "No crash recorded." }, "Crash log") },
+            )
+            GlasmioListRow(
+                title = "Clear crash log",
+                systemName = "trash",
+                showTopSeparator = true,
+                onClick = {
+                    com.hk.dial.data.logs.CrashLogStore.clear(context)
+                    crashLog = ""
+                    Toast.makeText(context, "Crash log cleared", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        TextBox(text = crashLog.ifBlank { "No crash recorded." })
+
+        Spacer(Modifier.height(20.dp))
+        DialText("Logcat", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        GlasmioGroupedList {
+            GlasmioListRow(
+                title = if (loading) "Loading logcat..." else "Load logcat",
+                subtitle = "Recent device logs",
+                systemName = "arrow.clockwise",
+                showTopSeparator = false,
+                onClick = {
+                    if (loading) return@GlasmioListRow
+                    loading = true
+                    scope.launch {
+                        logcat = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.hk.dial.data.logs.CrashLogStore.readLogcat()
+                        }
+                        loading = false
+                    }
+                },
+            )
+            GlasmioListRow(
+                title = "Copy logcat",
+                systemName = "doc.on.doc",
+                showTopSeparator = true,
+                onClick = { copy(logcat, "Logcat") },
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        TextBox(text = logcat)
+    }
+}
+
+@Composable
+private fun TextBox(text: String) {
+    val colors = LocalGlassColors.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.container.copy(alpha = 0.35f))
+            .padding(12.dp),
+    ) {
+        DialText(
+            text = text,
+            style = IosTypography.footnote,
+            color = colors.secondaryContent,
+        )
+    }
+}
+
+@Composable
+private fun PermissionsPage(onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colors = LocalGlassColors.current
+    var refresh by remember { mutableStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh++
+        }
+        val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        lifecycle?.addObserver(obs)
+        onDispose { lifecycle?.removeObserver(obs) }
+    }
+
+    fun granted(perm: String): Boolean =
+        androidx.core.content.ContextCompat.checkSelfPermission(context, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    val isDefaultDialer = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        (context.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_DIALER) == true)
+    } else {
+        (context.getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage == context.packageName)
+    }
+    val accessibilityEnabled = runCatching {
+        val enabled = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val expected = "${context.packageName}/${com.hk.dial.telecom.CallRecordingAccessibilityService::class.java.name}"
+        enabled.split(':').any { it.equals(expected, ignoreCase = true) || it.endsWith("/.telecom.CallRecordingAccessibilityService") }
+    }.getOrDefault(false)
+
+    data class P(val title: String, val ok: Boolean, val subtitle: String, val onClick: () -> Unit)
+    val items = listOf(
+        P("Default dialer", isDefaultDialer, if (isDefaultDialer) "Granted" else "Not set") {
+            runCatching {
+                val rm = context.getSystemService(android.app.role.RoleManager::class.java)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && rm != null) {
+                    context.startActivity(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_DIALER))
+                } else {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                }
+            }
+                .onFailure { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } }
+        },
+        P("Contacts", granted(android.Manifest.permission.READ_CONTACTS) && granted(android.Manifest.permission.WRITE_CONTACTS), "Read and write contacts") {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))) }
+        },
+        P("Phone & call log", granted(android.Manifest.permission.CALL_PHONE) && granted(android.Manifest.permission.READ_CALL_LOG), "Calls and call history") {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))) }
+        },
+        P("Microphone", granted(android.Manifest.permission.RECORD_AUDIO), "Needed for call recording") {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))) }
+        },
+        P("Notifications", if (android.os.Build.VERSION.SDK_INT >= 33) granted(android.Manifest.permission.POST_NOTIFICATIONS) else true, "Call and app notifications") {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))) }
+        },
+        P("Display over other apps", android.provider.Settings.canDrawOverlays(context), "Needed for incoming call banner overlay") {
+            runCatching {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        },
+        P("Call recording accessibility", accessibilityEnabled, if (accessibilityEnabled) "Enabled" else "Disabled (optional, helps on some devices)") {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        },
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = DockClearance + 24.dp),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlasmioIconButton(onClick = onClose) {
+                SfIcon("chevron.left", contentDescription = "Back", size = 18.dp, tint = colors.content)
+            }
+            Spacer(Modifier.width(12.dp))
+            DialText("Permissions", style = IosTypography.largeTitle, color = colors.content)
+        }
+        Spacer(Modifier.height(20.dp))
+        DialText(
+            "These permissions are required for the dialer to function. We don't collect data or upload it anywhere. Everything is stored only in your device.",
+            style = IosTypography.footnote,
+            color = colors.secondaryContent,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        GlasmioGroupedList {
+            items.forEachIndexed { index, item ->
+                GlasmioListRow(
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    systemName = if (item.ok) "checkmark.circle.fill" else "xmark.circle",
+                    showTopSeparator = index > 0,
+                    onClick = item.onClick,
+                    trailing = {
+                        DialText(if (item.ok) "OK" else "Check", style = IosTypography.footnote, color = if (item.ok) DialGreen else colors.secondaryContent)
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        // refresh trigger
+        if (refresh < 0) DialText("", style = IosTypography.caption2, color = Color.Transparent)
+    }
+}
+
+@Composable
+private fun CustomRingtonesPage(onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colors = LocalGlassColors.current
+    var items by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
+    var pendingRemove by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    val contacts by com.hk.dial.data.contacts.ContactsRepository.get(context).contacts.collectAsState(initial = emptyList())
+
+    fun reload() {
+        items = runCatching { com.hk.dial.data.contacts.ContactWriter(context).listCustomRingtones() }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(Unit) { reload() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = DockClearance + 24.dp),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlasmioIconButton(onClick = onClose) {
+                SfIcon("chevron.left", contentDescription = "Back", size = 18.dp, tint = colors.content)
+            }
+            Spacer(Modifier.width(12.dp))
+            DialText("Custom ringtones", style = IosTypography.largeTitle, color = colors.content)
+        }
+        Spacer(Modifier.height(20.dp))
+
+        if (items.isEmpty()) {
+            DialText("No contacts with a custom ringtone.", style = IosTypography.body, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp))
+        } else {
+            GlasmioGroupedList {
+                items.forEachIndexed { index, (contactId, _) ->
+                    val name = contacts.firstOrNull { it.id == contactId }?.name ?: "Contact #$contactId"
+                    GlasmioListRow(
+                        title = name,
+                        subtitle = "Custom ringtone",
+                        systemName = "music.note",
+                        showTopSeparator = index > 0,
+                        trailing = {
+                            GlasmioButton(
+                                onClick = { pendingRemove = contactId to name },
+                                size = GlasmioButtonSize.Small,
+                                emphasis = GlassEmphasis.Regular,
+                            ) {
+                                DialText("Remove", style = IosTypography.footnote, color = colors.content)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    GlasmioAlertDialog(
+        visible = pendingRemove != null,
+        title = "Remove custom ringtone?",
+        message = pendingRemove?.second?.let { "Remove custom ringtone for $it?" },
+        onDismissRequest = { pendingRemove = null },
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = "Cancel",
+                onClick = { pendingRemove = null },
+                role = GlasmioAlertButtonRole.Cancel,
+            ),
+            GlasmioAlertButtonSpec(
+                label = "Remove",
+                onClick = {
+                    pendingRemove?.first?.let { com.hk.dial.data.contacts.ContactWriter(context).clearCustomRingtone(it) }
+                    pendingRemove = null
+                    reload()
+                },
+                role = GlasmioAlertButtonRole.Destructive,
+            ),
+        ),
+    )
 }

@@ -9,9 +9,9 @@ import com.hk.dial.MainActivity
 /** Notification actions for a ringing call. */
 class IncomingCallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val call = CallRegistry.calls.firstOrNull {
-            it.incoming && it.state == Call.STATE_RINGING
-        }?.call ?: return
+        val ringing = CallRegistry.calls.firstOrNull { it.incoming && it.state == Call.STATE_RINGING }?.call
+        val active = CallRegistry.calls.firstOrNull { it.state == Call.STATE_ACTIVE || it.state == Call.STATE_DIALING || it.state == Call.STATE_CONNECTING || it.state == Call.STATE_HOLDING }?.call
+        val call = ringing ?: active ?: return
         when (intent.action) {
             IncomingCallNotification.ACTION_ANSWER -> {
                 CallRegistry.answer(call)
@@ -22,9 +22,12 @@ class IncomingCallActionReceiver : BroadcastReceiver() {
                     )
                 }
             }
-            IncomingCallNotification.ACTION_DECLINE -> {
-                CallRegistry.decline(call)
+            IncomingCallNotification.ACTION_DECLINE, IncomingCallNotification.ACTION_HANGUP -> {
+                if (ringing != null) CallRegistry.decline(ringing) else CallRegistry.end(call)
                 IncomingCallNotification.dismiss(context)
+            }
+            IncomingCallNotification.ACTION_SPEAKER -> {
+                CallRegistry.setSpeaker(CallRegistry.audioRoute != android.telecom.CallAudioState.ROUTE_SPEAKER)
             }
         }
     }

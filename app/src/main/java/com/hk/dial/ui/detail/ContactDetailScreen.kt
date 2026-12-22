@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,22 +102,11 @@ data class CallDetail(
 )
 
 data class ContactDetailArgs(
-    val name: String,
-    val number: String,
-    val photoUri: String? = null,
-    /** Every number this contact has, primary first. */
-    val numbers: List<String> = emptyList(),
     val contactId: Long? = null,
-    val lookupKey: String? = null,
-    val starred: Boolean? = null,
+    val number: String = "",
     val call: CallDetail? = null,
-) {
-    val allNumbers: List<String>
-        get() = (listOf(number) + numbers)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-}
+    val startEditing: Boolean = false,
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -124,12 +114,24 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     val scope = rememberCoroutineScope()
-    var displayName by remember(args) { mutableStateOf(args.name) }
-    var displayNumbers by remember(args) { mutableStateOf(args.allNumbers) }
-    var displayPhotoUri by remember(args) { mutableStateOf(args.photoUri) }
-    var resolvedId by remember(args) { mutableStateOf(args.contactId) }
-    var starred by remember(args) { mutableStateOf(args.starred ?: false) }
-    var editing by remember { mutableStateOf(false) }
+    val contacts by com.hk.dial.data.contacts.ContactsRepository.get(context).contacts.collectAsState(initial = emptyList())
+    val targetNumber = args.number
+    val contact = remember(args.contactId, targetNumber, contacts) {
+        when {
+            args.contactId != null -> contacts.firstOrNull { it.id == args.contactId }
+            targetNumber.isNotBlank() -> {
+                val norm = normalizePhoneNumber(targetNumber)
+                contacts.firstOrNull { c -> c.numbers.any { normalizePhoneNumber(it) == norm } }
+            }
+            else -> null
+        }
+    }
+    val resolvedId = contact?.id ?: args.contactId
+    val displayName = contact?.name ?: targetNumber.ifBlank { "Unknown" }
+    val displayNumbers = (contact?.numbers?.takeIf { it.isNotEmpty() } ?: listOf(targetNumber)).filter { it.isNotBlank() }.distinct()
+    val displayPhotoUri = contact?.photoUri
+    val starred = contact?.starred ?: false
+    var editing by remember(args) { mutableStateOf(args.startEditing) }
     var emails by remember { mutableStateOf<List<String>>(emptyList()) }
     var notes by remember { mutableStateOf("") }
     var source by remember { mutableStateOf<String?>(null) }
@@ -140,35 +142,12 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
     val primaryNumber = displayNumbers.firstOrNull().orEmpty()
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
 
-    // Recents info pages have no contact id: resolve the aggregate contact by number so
-    // favourite/edit/photo work there too.
-    LaunchedEffect(args) {
-        if (args.contactId == null) {
-            val target = normalizePhoneNumber(args.number)
-            val match = withContext(Dispatchers.IO) {
-                ContactsRepository(context).loadAll().firstOrNull { contact ->
-                    contact.numbers.any { normalizePhoneNumber(it) == target }
-                }
-            }
-            if (match != null) {
-                resolvedId = match.id
-                displayName = match.name
-                starred = match.starred
-                if (displayPhotoUri == null) displayPhotoUri = match.photoUri
-                displayNumbers = (match.numbers + displayNumbers).distinct().filter { it.isNotBlank() }
-                if (displayPhotoUri.isNullOrBlank()) displayPhotoUri = match.photoUri
-            }
-        } else {
-            starred = args.starred ?: starred
-        }
-    }
-
     fun toggleFavourite() {
         val id = resolvedId ?: return
         val target = !starred
         scope.launch {
             withContext(Dispatchers.IO) { ContactWriter(context).setStarred(id, target) }
-            starred = target
+            com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
         }
     }
 
@@ -176,12 +155,15 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
         val id = resolvedId ?: return
         scope.launch {
             val deleted = withContext(Dispatchers.IO) { ContactWriter(context).deleteContact(id) }
-            if (deleted) onBack()
+            if (deleted) {
+                com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
+                onBack()
+            }
         }
     }
 
     // Extended contact data (emails, notes, source, WhatsApp) and previous calls.
-    LaunchedEffect(resolvedId, refreshKey) {
+    LaunchedEffect(resolvedId, refreshKey, contacts) {
         val id = resolvedId ?: return@LaunchedEffect
         val data = withContext(Dispatchers.IO) { ContactWriter(context).readEditData(id) }
         if (data != null) {
@@ -192,10 +174,10 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(args.call, args.number) {
+    LaunchedEffect(args.call, targetNumber) {
         val call = args.call ?: return@LaunchedEffect
         callHistory = withContext(Dispatchers.IO) {
-            CallLogRepository(context).queryForNumber(args.number, limit = 6)
+            CallLogRepository.get(context).queryForNumber(targetNumber, limit = 6)
         }.filter { it.id !in call.entryIds }.take(3)
     }
 
@@ -228,7 +210,7 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                         if (resolvedId != null) {
                             DetailAction("Edit", "pencil") { editing = true }
                         } else {
-                            DetailAction("Add to contacts", "person.crop.circle.badge.plus") { addToContacts(context, primaryNumber) }
+                            DetailAction("Add to contacts", "person.crop.circle.badge.plus") { editing = true }
                         }
                     }
 
@@ -354,19 +336,17 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
             enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(140)),
             exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(120)),
         ) {
-            resolvedId?.let { contactId ->
+            if (editing) {
                 ContactEditScreen(
-                    contactId = contactId,
-                    initialName = displayName,
+                    contactId = resolvedId,
+                    initialName = if (resolvedId == null) "" else displayName,
                     initialNumbers = displayNumbers,
                     initialPhotoUri = displayPhotoUri,
                     onClose = { editing = false },
-                    onSaved = { newName, newNumbers, newPhotoUri ->
-                        displayName = newName
-                        displayNumbers = newNumbers
-                        displayPhotoUri = newPhotoUri
+                    onSaved = { _, _, _ ->
                         editing = false
                         refreshKey++
+                        com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
                     },
                 )
             }

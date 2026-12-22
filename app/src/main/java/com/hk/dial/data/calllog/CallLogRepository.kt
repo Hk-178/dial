@@ -3,57 +3,98 @@ package com.hk.dial.data.calllog
 import android.content.ContentResolver
 import android.content.Context
 import android.database.ContentObserver
+import android.database.Cursor
 import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
 import android.provider.ContactsContract
-import android.database.Cursor
 import com.hk.dial.util.normalizePhoneNumber
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class CallLogRepository(private val context: Context) {
+class CallLogRepository private constructor(appContext: Context) {
+    private val context = appContext.applicationContext
     private val resolver: ContentResolver get() = context.contentResolver
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    companion object {
-        @Volatile
-        private var firstPageCache: List<CallLogEntry>? = null
+    private val _entries = MutableStateFlow<List<CallLogEntry>>(emptyList())
+    val entries: StateFlow<List<CallLogEntry>> = _entries.asStateFlow()
 
-        /** Last loaded first page, so re-entering Recents renders instantly. */
-        fun cachedFirstPage(): List<CallLogEntry>? = firstPageCache
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
-        fun invalidateCache() {
-            firstPageCache = null
+    private val _endReached = MutableStateFlow(false)
+    val endReached: StateFlow<Boolean> = _endReached.asStateFlow()
+
+    private val refreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val loadMutex = Mutex()
+
+    @Volatile
+    private var observer: ContentObserver? = null
+
+    private val pageSize = 100
+    private var loadedCount = 0
+
+    init {
+        ensureObserver()
+        scope.launch {
+            refreshRequests.collectLatest {
+                _loading.value = _entries.value.isEmpty()
+                val loaded = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val limit = maxOf(pageSize, loadedCount)
+                        queryPage(limit, 0, null, null)
+                    }
+                }.getOrDefault(null)
+                if (loaded != null) {
+                    _entries.value = loaded
+                    loadedCount = loaded.size
+                    _endReached.value = loaded.size < maxOf(pageSize, loadedCount.coerceAtLeast(pageSize))
+                    // if we asked for limit and got less, end reached
+                    _endReached.value = loaded.size < maxOf(pageSize, loadedCount)
+                }
+                _loading.value = false
+            }
+        }
+        requestRefresh()
+    }
+
+    fun requestRefresh() {
+        refreshRequests.tryEmit(Unit)
+    }
+
+    fun observeChanges() = entries // compatibility not needed much; keep simple
+
+    suspend fun loadMore() {
+        loadMutex.withLock {
+            if (_loading.value || _endReached.value) return
+            _loading.value = true
+            val more = runCatching {
+                withContext(Dispatchers.IO) { queryPage(pageSize, _entries.value.size, null, null) }
+            }.getOrDefault(emptyList())
+            if (more.isEmpty()) {
+                _endReached.value = true
+            } else {
+                _entries.value = _entries.value + more
+                loadedCount = _entries.value.size
+                if (more.size < pageSize) _endReached.value = true
+            }
+            _loading.value = false
         }
     }
 
-    fun observeChanges(): Flow<Unit> = callbackFlow {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                invalidateCache()
-                trySend(Unit)
-            }
-        }
-        runCatching {
-            resolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
-            resolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
-        }.onFailure {
-            trySend(Unit)
-            close()
-            return@callbackFlow
-        }
-        awaitClose { runCatching { resolver.unregisterContentObserver(observer) } }
-    }.onStart { emit(Unit) }.conflate()
-
-    suspend fun query(limit: Int, offset: Int): List<CallLogEntry> {
-        val entries = queryPage(limit, offset, null, null)
-        if (offset == 0) firstPageCache = entries
-        return entries
+    suspend fun query(limit: Int, offset: Int): List<CallLogEntry> = withContext(Dispatchers.IO) {
+        queryPage(limit, offset, null, null)
     }
 
     /** Most recent number in the call log, regardless of incoming/outgoing direction. */
@@ -85,12 +126,26 @@ class CallLogRepository(private val context: Context) {
             .take(limit)
     }
 
-    private suspend fun queryPage(
+    private fun ensureObserver() {
+        if (observer != null) return
+        val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                requestRefresh()
+            }
+        }
+        runCatching {
+            resolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, contentObserver)
+            resolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contentObserver)
+        }
+        observer = contentObserver
+    }
+
+    private fun queryPage(
         limit: Int,
         offset: Int,
         selection: String?,
         selectionArgs: Array<String>?,
-    ): List<CallLogEntry> = withContext(Dispatchers.IO) {
+    ): List<CallLogEntry> {
         val projection = arrayOf(
             CallLog.Calls._ID,
             CallLog.Calls.NUMBER,
@@ -147,7 +202,7 @@ class CallLogRepository(private val context: Context) {
                 }
             }
         }
-        entries
+        return entries
     }
 
     suspend fun deleteByIds(ids: List<Long>): Int = withContext(Dispatchers.IO) {
@@ -160,8 +215,19 @@ class CallLogRepository(private val context: Context) {
                 ids.map { it.toString() }.toTypedArray(),
             )
         }.getOrDefault(0)
-        if (deleted > 0) invalidateCache()
+        if (deleted > 0) requestRefresh()
         deleted
+    }
+
+    companion object {
+        @Volatile
+        private var instance: CallLogRepository? = null
+
+        fun get(context: Context): CallLogRepository {
+            return instance ?: synchronized(this) {
+                instance ?: CallLogRepository(context.applicationContext).also { instance = it }
+            }
+        }
     }
 }
 

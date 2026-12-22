@@ -116,13 +116,28 @@ private val SuggestionAreaHeight = 132.dp
 @Composable
 fun KeypadScreen(
     onOpenContactsSearch: (String) -> Unit = {},
+    onAddContact: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE) }
     val keypadTonesEnabled = remember { prefs.getBoolean("keypad_tones", true) }
     val hapticsEnabled = remember { prefs.getBoolean("haptics", true) }
-    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 70) }.getOrNull() }
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    val tone = remember {
+        val ringerMode = audioManager?.ringerMode
+        val dtmfVol = audioManager?.getStreamVolume(AudioManager.STREAM_DTMF)
+        val dtmfMax = audioManager?.getStreamMaxVolume(AudioManager.STREAM_DTMF)
+        val sysVol = audioManager?.getStreamVolume(AudioManager.STREAM_SYSTEM)
+        val sysMax = audioManager?.getStreamMaxVolume(AudioManager.STREAM_SYSTEM)
+        val result = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }
+        android.util.Log.i(
+            "DialKeypadTone",
+            "ToneGenerator create ok=${result.isSuccess} stream=STREAM_MUSIC ringerMode=$ringerMode dtmf=$dtmfVol/$dtmfMax system=$sysVol/$sysMax",
+            result.exceptionOrNull(),
+        )
+        result.getOrNull()
+    }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { runCatching { tone?.release() } } }
     val scope = rememberCoroutineScope()
     val viewModel = remember { KeypadViewModel(context) }
@@ -139,10 +154,21 @@ fun KeypadScreen(
 
     fun playKeyFeedback(digit: String) {
         if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (keypadTonesEnabled) {
-            val ch = digit.firstOrNull() ?: return
-            runCatching { tone?.startTone(dtmfTone(ch), 90) }
+        if (!keypadTonesEnabled) return
+        val ch = digit.firstOrNull() ?: return
+        val ringerMode = audioManager?.ringerMode
+        val dtmfVol = audioManager?.getStreamVolume(AudioManager.STREAM_DTMF)
+        val sysVol = audioManager?.getStreamVolume(AudioManager.STREAM_SYSTEM)
+        if (ringerMode == AudioManager.RINGER_MODE_SILENT || ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+            android.util.Log.i("DialKeypadTone", "skip tone: ringerMode=$ringerMode dtmf=$dtmfVol system=$sysVol")
+            return
         }
+        val started = runCatching { tone?.startTone(dtmfTone(ch), 120) ?: false }
+        android.util.Log.i(
+            "DialKeypadTone",
+            "startTone digit=$ch started=${started.getOrDefault(false)} ringerMode=$ringerMode dtmf=$dtmfVol system=$sysVol",
+            started.exceptionOrNull(),
+        )
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -197,7 +223,7 @@ fun KeypadScreen(
                             GlassCircleButton(
                                 icon = "person.badge.plus",
                                 contentDescription = "Add to contacts",
-                                onClick = { openNewContact(context, state.number) },
+                                onClick = { onAddContact(state.number) },
                             )
                         }
                     }
@@ -263,7 +289,7 @@ fun KeypadScreen(
                         matches = state.matches,
                         onPick = { viewModel.setNumber(it.number) },
                         onMore = { onOpenContactsSearch(state.number) },
-                        onAdd = { openNewContact(context, state.number) },
+                        onAdd = { onAddContact(state.number) },
                     )
                 }
 
@@ -324,7 +350,7 @@ fun KeypadScreen(
                                             // into the input first, then a second tap places it.
                                             scope.launch {
                                                 val last = withContext(Dispatchers.IO) {
-                                                    CallLogRepository(context).lastNumber()
+                                                    CallLogRepository.get(context).lastNumber()
                                                 }
                                                 if (last.isBlank()) {
                                                     Toast.makeText(context, "No recent calls", Toast.LENGTH_SHORT).show()

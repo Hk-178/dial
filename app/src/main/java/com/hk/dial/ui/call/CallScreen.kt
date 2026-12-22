@@ -111,7 +111,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     val contact by produceState<Contact?>(null, call.number) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                ContactsRepository(context).loadAll().firstOrNull { c ->
+                ContactsRepository.get(context).loadAll().firstOrNull { c ->
                     c.numbers.any { normalizePhoneNumber(it) == normalizePhoneNumber(call.number) }
                 }
             }.getOrNull()
@@ -122,9 +122,8 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     val photoUri = contact?.photoUri ?: call.photoUri
 
     val wallpaper by produceState<ImageBitmap?>(null, contactId) {
-        val id = contactId ?: return@produceState
         value = withContext(Dispatchers.IO) {
-            CallWallpaperStore.read(context, id)?.let { bytes ->
+            CallWallpaperStore.readForContact(context, contactId)?.let { bytes ->
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             }
         }
@@ -715,7 +714,7 @@ private fun AddCallContactPicker(onClose: () -> Unit, onPick: (String) -> Unit) 
     var query by remember { mutableStateOf("") }
     val contacts by produceState<List<Contact>>(emptyList(), context) {
         value = withContext(Dispatchers.IO) {
-            runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
+            runCatching { ContactsRepository.get(context).loadAll() }.getOrDefault(emptyList())
         }
     }
     val filtered = contacts.filter { c ->

@@ -77,6 +77,9 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioPopover
@@ -103,7 +106,7 @@ private fun numberTypeLabel(type: Int): String = when (type) {
 /** Full-screen black edit sheet: photo, structured name, numbers, emails, ringtone, notes. */
 @Composable
 fun ContactEditScreen(
-    contactId: Long,
+    contactId: Long?,
     initialName: String,
     initialNumbers: List<String>,
     initialPhotoUri: String?,
@@ -120,12 +123,13 @@ fun ContactEditScreen(
     var ringtone by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
+    var showRemoveWallpaper by remember { mutableStateOf(false) }
     var pendingPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var pendingPreview by remember { mutableStateOf<ImageBitmap?>(null) }
     var removePhoto by remember { mutableStateOf(false) }
     var cropSource by remember { mutableStateOf<ImageBitmap?>(null) }
     var cropForWallpaper by remember { mutableStateOf(false) }
-    var hasWallpaper by remember { mutableStateOf(CallWallpaperStore.has(context, contactId)) }
+    var hasWallpaper by remember { mutableStateOf(contactId?.let { CallWallpaperStore.has(context, it) } == true) }
     val screenAspect = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.toFloat() }
     val storedPhoto = rememberContactPhoto(if (removePhoto) null else initialPhotoUri)
     val preview = pendingPreview ?: storedPhoto
@@ -133,13 +137,16 @@ fun ContactEditScreen(
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(contactId) {
         if (loaded) return@LaunchedEffect
-        val data = withContext(Dispatchers.IO) { ContactWriter(context).readEditData(contactId) }
-        if (data != null) {
-            nameParts = if (data.nameParts.displayName.isBlank()) nameParts else data.nameParts
-            numbers = data.numbers.ifEmpty { numbers }
-            emails = data.emails
-            ringtone = data.ringtone
-            notes = data.notes
+        val id = contactId
+        if (id != null) {
+            val data = withContext(Dispatchers.IO) { ContactWriter(context).readEditData(id) }
+            if (data != null) {
+                nameParts = if (data.nameParts.displayName.isBlank()) nameParts else data.nameParts
+                numbers = data.numbers.ifEmpty { numbers }
+                emails = data.emails
+                ringtone = data.ringtone
+                notes = data.notes
+            }
         }
         loaded = true
     }
@@ -180,21 +187,35 @@ fun ContactEditScreen(
         if (saving) return
         saving = true
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                ContactWriter(context).save(
-                    contactId = contactId,
-                    nameParts = nameParts,
-                    numbers = numbers,
-                    emails = emails,
-                    ringtone = ringtone,
-                    notes = notes,
-                    photo = pendingPhoto,
-                    removePhoto = removePhoto,
-                )
+            val writer = ContactWriter(context)
+            val resultId: Long? = withContext(Dispatchers.IO) {
+                val id = contactId
+                if (id == null) {
+                    writer.create(
+                        nameParts = nameParts,
+                        numbers = numbers,
+                        emails = emails,
+                        ringtone = ringtone,
+                        notes = notes,
+                        photo = pendingPhoto,
+                    )
+                } else {
+                    val ok = writer.save(
+                        contactId = id,
+                        nameParts = nameParts,
+                        numbers = numbers,
+                        emails = emails,
+                        ringtone = ringtone,
+                        notes = notes,
+                        photo = pendingPhoto,
+                        removePhoto = removePhoto,
+                    )
+                    if (ok) id else null
+                }
             }
             saving = false
-            if (ok) {
-                val photoUri = withContext(Dispatchers.IO) { ContactWriter(context).photoUri(contactId) }
+            if (resultId != null) {
+                val photoUri = withContext(Dispatchers.IO) { ContactWriter(context).photoUri(resultId) }
                 onSaved(nameParts.displayName, numbers.map { it.number }, photoUri)
             } else {
                 Toast.makeText(context, "Could not save contact", Toast.LENGTH_SHORT).show()
@@ -217,7 +238,7 @@ fun ContactEditScreen(
                 SfIcon("xmark", contentDescription = "Cancel", size = 18.dp, tint = colors.content)
             }
             Spacer(Modifier.width(12.dp))
-            DialText("Edit Contact", style = IosTypography.title2, color = colors.content)
+            DialText(if (contactId == null) "New contact" else "Edit Contact", style = IosTypography.title2, color = colors.content)
             Spacer(Modifier.weight(1f))
             DialText(
                 text = if (saving) "Saving…" else "Done",
@@ -270,21 +291,20 @@ fun ContactEditScreen(
                         },
                     )
                 }
-                GlasmioListRow(
-                    title = "Call wallpaper",
-                    subtitle = if (hasWallpaper) "Custom image" else "Uses contact photo",
-                    systemName = "photo",
-                    onClick = { pickWallpaper.launch("image/*") },
-                )
-                if (hasWallpaper) {
+                if (contactId != null) {
                     GlasmioListRow(
-                        title = "Remove call wallpaper",
-                        systemName = "trash",
-                        onClick = {
-                            CallWallpaperStore.remove(context, contactId)
-                            hasWallpaper = false
-                        },
+                        title = "Call wallpaper",
+                        subtitle = if (hasWallpaper) "Custom image" else "Uses contact photo",
+                        systemName = "photo",
+                        onClick = { pickWallpaper.launch("image/*") },
                     )
+                    if (hasWallpaper) {
+                        GlasmioListRow(
+                            title = "Remove call wallpaper",
+                            systemName = "trash",
+                            onClick = { showRemoveWallpaper = true },
+                        )
+                    }
                 }
             }
 
@@ -457,6 +477,30 @@ fun ContactEditScreen(
         }
     }
 
+        GlasmioAlertDialog(
+            visible = showRemoveWallpaper,
+            title = "Remove call wallpaper?",
+            message = "This contact will use the default wallpaper.",
+            onDismissRequest = { showRemoveWallpaper = false },
+            buttons = listOf(
+                GlasmioAlertButtonSpec(
+                    label = "Cancel",
+                    onClick = { showRemoveWallpaper = false },
+                    role = GlasmioAlertButtonRole.Cancel,
+                ),
+                GlasmioAlertButtonSpec(
+                    label = "Remove",
+                    onClick = {
+                        val id = contactId
+                        if (id != null) CallWallpaperStore.remove(context, id)
+                        hasWallpaper = false
+                        showRemoveWallpaper = false
+                    },
+                    role = GlasmioAlertButtonRole.Destructive,
+                ),
+            ),
+        )
+
         AnimatedVisibility(
             visible = cropSource != null,
             enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(140)),
@@ -470,8 +514,11 @@ fun ContactEditScreen(
                     onCancel = { cropSource = null },
                     onDone = { bytes ->
                         if (cropForWallpaper) {
-                            CallWallpaperStore.save(context, contactId, bytes)
-                            hasWallpaper = true
+                            val id = contactId
+                            if (id != null) {
+                                CallWallpaperStore.save(context, id, bytes)
+                                hasWallpaper = true
+                            }
                         } else {
                             pendingPhoto = bytes
                             pendingPreview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()

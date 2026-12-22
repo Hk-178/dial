@@ -34,6 +34,9 @@ object CallRegistry {
         private set
 
     private val callbacks = mutableMapOf<Call, Call.Callback>()
+    private val seenRinging = mutableSetOf<Call>()
+    private val answeredCalls = mutableSetOf<Call>()
+    private val missedNotified = mutableSetOf<Call>()
 
     fun attach(service: InCallService) {
         this.service = service
@@ -117,5 +120,28 @@ object CallRegistry {
             creationTime = details.creationTimeMillis,
         )
         calls = (calls.filter { it.call !== call } + snapshot).sortedBy { it.creationTime }
+        if (snapshot.incoming && snapshot.state == Call.STATE_RINGING) seenRinging += call
+        if (snapshot.state == Call.STATE_ACTIVE) answeredCalls += call
+
+        val hasRingingIncoming = calls.any { it.incoming && it.state == Call.STATE_RINGING }
+        val active = calls.firstOrNull { it.state == Call.STATE_ACTIVE || it.state == Call.STATE_DIALING || it.state == Call.STATE_CONNECTING || it.state == Call.STATE_HOLDING }
+        val ctx = service?.applicationContext
+        if (!hasRingingIncoming) {
+            ctx?.let {
+                IncomingCallOverlay.dismiss(it)
+                if (active != null) {
+                    IncomingCallNotification.showOngoing(it, active.number, active.name)
+                } else {
+                    // if a ringing incoming call ended without being answered, show missed
+                    val missed = snapshot.incoming && seenRinging.contains(call) && !answeredCalls.contains(call) &&
+                        (snapshot.state == Call.STATE_DISCONNECTED || snapshot.state == Call.STATE_DISCONNECTING)
+                    if (missed && missedNotified.add(call)) {
+                        IncomingCallNotification.showMissed(it, snapshot.number, snapshot.name)
+                    } else if (!missed) {
+                        IncomingCallNotification.dismiss(it)
+                    }
+                }
+            }
+        }
     }
 }

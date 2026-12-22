@@ -7,25 +7,70 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
 import com.hk.dial.util.normalizePhoneNumber
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class ContactsRepository(private val context: Context) {
+class ContactsRepository private constructor(appContext: Context) {
+    private val context = appContext.applicationContext
     private val resolver get() = context.contentResolver
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _contacts = MutableStateFlow<List<Contact>>(emptyList())
+    val contacts: StateFlow<List<Contact>> = _contacts.asStateFlow()
+
+    private val refreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val loadMutex = Mutex()
+
+    @Volatile
+    private var observer: ContentObserver? = null
+
+    init {
+        ensureObserver()
+        scope.launch {
+            refreshRequests.collectLatest {
+                val loaded = runCatching { withContext(Dispatchers.IO) { queryAll() } }.getOrDefault(null)
+                if (loaded != null) _contacts.value = loaded
+            }
+        }
+        requestRefresh()
+    }
+
+    fun requestRefresh() {
+        refreshRequests.tryEmit(Unit)
+    }
 
     /**
-     * Shared, process-wide contact cache. The first screen that needs contacts pays for the
-     * provider query; every later tab switch (Contacts, Favourites, Keypad T9, call search)
-     * reads it instantly. A content observer drops it when contacts change.
+     * Compatibility helper. Returns the current flow value if already loaded, otherwise loads once.
      */
     suspend fun loadAll(): List<Contact> {
-        cached?.let { return it }
+        val current = _contacts.value
+        if (current.isNotEmpty()) return current
         return loadMutex.withLock {
-            cached?.let { return@withLock it }
-            ensureObserver()
-            withContext(Dispatchers.IO) { queryAll() }.also { cached = it }
+            val again = _contacts.value
+            if (again.isNotEmpty()) return@withLock again
+            val loaded = withContext(Dispatchers.IO) { queryAll() }
+            _contacts.value = loaded
+            loaded
+        }
+    }
+
+    fun getById(id: Long): Contact? = _contacts.value.firstOrNull { it.id == id }
+
+    fun findByNumber(number: String): Contact? {
+        val normalized = normalizePhoneNumber(number)
+        if (normalized.isBlank()) return null
+        return _contacts.value.firstOrNull { contact ->
+            contact.numbers.any { normalizePhoneNumber(it) == normalized }
         }
     }
 
@@ -33,7 +78,7 @@ class ContactsRepository(private val context: Context) {
         if (observer != null) return
         val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
-                cached = null
+                requestRefresh()
             }
         }
         runCatching {
@@ -43,9 +88,7 @@ class ContactsRepository(private val context: Context) {
         observer = contentObserver
     }
 
-    private fun queryAll(): List<Contact> = queryTwoPass()
-
-    private fun queryTwoPass(): List<Contact> {
+    private fun queryAll(): List<Contact> {
         val numbersByContact = loadPhoneNumbers()
         val contacts = mutableListOf<Contact>()
         val projection = arrayOf(
@@ -117,12 +160,14 @@ class ContactsRepository(private val context: Context) {
         return map
     }
 
-    private companion object {
+    companion object {
         @Volatile
-        private var cached: List<Contact>? = null
-        private val loadMutex = Mutex()
+        private var instance: ContactsRepository? = null
 
-        @Volatile
-        private var observer: ContentObserver? = null
+        fun get(context: Context): ContactsRepository {
+            return instance ?: synchronized(this) {
+                instance ?: ContactsRepository(context.applicationContext).also { instance = it }
+            }
+        }
     }
 }

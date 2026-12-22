@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -21,21 +22,24 @@ data class KeypadUiState(
 
 class KeypadViewModel(context: Context) {
     private val appContext = context.applicationContext
-    private val contactsRepository = ContactsRepository(appContext)
+    private val contactsRepository = ContactsRepository.get(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var index: T9Index? = null
     private var searchJob: Job? = null
+    private var observeJob: Job? = null
 
     var state by mutableStateOf(KeypadUiState())
         private set
 
     fun start() {
-        if (index != null || state.contactsReady) return
-        scope.launch {
-            val contacts = runCatching { contactsRepository.loadAll() }.getOrDefault(emptyList())
-            index = withContext(Dispatchers.Default) { T9Index(contacts) }
-            state = state.copy(contactsReady = true, matches = currentMatches(state.number))
+        if (observeJob != null) return
+        observeJob = scope.launch {
+            contactsRepository.contacts.collectLatest { contacts ->
+                index = withContext(Dispatchers.Default) { T9Index(contacts) }
+                state = state.copy(contactsReady = true, matches = withContext(Dispatchers.Default) { currentMatches(state.number) })
+            }
         }
+        contactsRepository.requestRefresh()
     }
 
     fun appendDigit(digit: String) {
