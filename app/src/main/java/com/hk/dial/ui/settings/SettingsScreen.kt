@@ -72,6 +72,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioProgressView
+import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 import kotlinx.coroutines.launch
 import java.io.File
@@ -103,6 +104,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var showLogs by remember { mutableStateOf(false) }
     var showPermissions by remember { mutableStateOf(false) }
     var showRingtones by remember { mutableStateOf(false) }
+    var showGpuMode by remember { mutableStateOf(false) }
     var defaultWallpaper by remember { mutableStateOf(com.hk.dial.data.contacts.CallWallpaperStore.hasDefault(context)) }
     var wallpaperCropSource by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var showRemoveDefaultWallpaper by remember { mutableStateOf(false) }
@@ -194,6 +196,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             .onFailure { Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show() }
     }
 
+    BackHandler(enabled = showGpuMode) { showGpuMode = false }
     BackHandler(enabled = showRingtones) { showRingtones = false }
     BackHandler(enabled = showPermissions) { showPermissions = false }
     BackHandler(enabled = showLogs) { showLogs = false }
@@ -244,6 +247,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                             prefs.edit().putBoolean("haptics", it).apply()
                         })
                     },
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            DialText("Performance", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            GlasmioGroupedList {
+                GlasmioListRow(
+                    title = "GPU compatibility mode",
+                    subtitle = if (com.hk.dial.ui.scale.PerfMode.enabled) com.hk.dial.ui.scale.PerfMode.mode.label else "Off",
+                    systemName = "speedometer",
+                    showTopSeparator = false,
+                    onClick = { showGpuMode = true },
                 )
             }
 
@@ -462,6 +477,14 @@ fun SettingsScreen(onBack: () -> Unit) {
             exit = slideOutHorizontally { it } + fadeOut(),
         ) {
             LogsPage(onClose = { showLogs = false })
+        }
+
+        AnimatedVisibility(
+            visible = showGpuMode,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
+        ) {
+            GpuCompatibilityPage(onClose = { showGpuMode = false })
         }
 
         AnimatedVisibility(
@@ -1153,4 +1176,83 @@ private fun CustomRingtonesPage(onClose: () -> Unit) {
             ),
         ),
     )
+}
+
+@Composable
+private fun GpuCompatibilityPage(onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colors = LocalGlassColors.current
+    val enabled = com.hk.dial.ui.scale.PerfMode.enabled
+    val mode = com.hk.dial.ui.scale.PerfMode.mode
+    val modes = com.hk.dial.ui.scale.GpuMode.entries.map { it to it.label }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = DockClearance + 24.dp),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlasmioIconButton(onClick = onClose) {
+                SfIcon("chevron.left", contentDescription = "Back", size = 18.dp, tint = colors.content)
+            }
+            Spacer(Modifier.width(12.dp))
+            DialText("GPU compatibility mode", style = IosTypography.largeTitle, color = colors.content)
+        }
+        Spacer(Modifier.height(20.dp))
+
+        GlasmioGroupedList {
+            GlasmioListRow(
+                title = "GPU compatibility mode",
+                subtitle = "Use simpler visuals for better performance",
+                systemName = "speedometer",
+                showTopSeparator = false,
+                trailing = {
+                    GlasmioSwitch(
+                        checked = enabled,
+                        onCheckedChange = { com.hk.dial.ui.scale.PerfMode.setEnabled(context, it) },
+                    )
+                },
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+        DialText("Mode", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        GlasmioGroupedList {
+            GlasmioListRow(
+                titleContent = {
+                    Column(Modifier.fillMaxWidth()) {
+                        DialText("Quality level", style = IosTypography.body, color = if (enabled) colors.content else colors.tertiaryContent)
+                        Spacer(Modifier.height(10.dp))
+                        GlasmioSegmentedControl(
+                            items = modes,
+                            selected = mode,
+                            onSelected = { com.hk.dial.ui.scale.PerfMode.setMode(context, it) },
+                            enabled = enabled,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DialText(
+                            when (if (enabled) mode else com.hk.dial.ui.scale.GpuMode.MAXIMUM) {
+                                com.hk.dial.ui.scale.GpuMode.MAXIMUM -> "Full glass, blur, and animations."
+                                com.hk.dial.ui.scale.GpuMode.BETTER -> "Full glass with simpler transitions."
+                                com.hk.dial.ui.scale.GpuMode.MEDIUM -> "Reduced backdrop capture and simpler transitions."
+                                com.hk.dial.ui.scale.GpuMode.LOW -> "Opaque surfaces, no blur/refraction, minimal transitions."
+                                com.hk.dial.ui.scale.GpuMode.LOWEST -> "Most compatible: no blur/refraction and minimal animations."
+                            },
+                            style = IosTypography.footnote,
+                            color = colors.secondaryContent,
+                        )
+                    }
+                },
+                subtitleContent = {},
+                showTopSeparator = false,
+                enabled = true,
+            )
+        }
+    }
 }

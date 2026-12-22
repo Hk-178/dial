@@ -62,6 +62,7 @@ import com.hk.dial.ui.detail.ContactDetailArgs
 import com.hk.dial.ui.detail.ContactDetailScreen
 import com.hk.dial.ui.detail.CallDetail
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.hk.dial.ui.scale.PerfMode
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioButton
@@ -142,6 +143,8 @@ fun RootShell() {
     }
 
     val colors = LocalGlassColors.current
+    val gpuMode = PerfMode.effective
+    val reduceEffects = gpuMode.disableBackdropCapture
     GlasmioBackdropHost(
         sampledColor = Color.Black,
         modifier = Modifier.fillMaxSize(),
@@ -151,7 +154,7 @@ fun RootShell() {
                     Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.statusBars)
-                        .layerBackdrop(contentBackdrop),
+                        .then(if (reduceEffects) Modifier else Modifier.layerBackdrop(contentBackdrop)),
                 ) {
                     Crossfade(
                         targetState = tab,
@@ -333,8 +336,16 @@ fun RootShell() {
 
                 val layoutDirection = LocalLayoutDirection.current
                 val directionSign = if (layoutDirection == LayoutDirection.Ltr) 1 else -1
-                val pageEnter = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { directionSign * it } + fadeIn(tween(140))
-                val pageExit = slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 360f)) { directionSign * it } + fadeOut(tween(120))
+                val pageEnter = when {
+                    gpuMode.minimalAnimations -> fadeIn(tween(0))
+                    gpuMode.simpleTransitions -> fadeIn(tween(120))
+                    else -> slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { directionSign * it } + fadeIn(tween(140))
+                }
+                val pageExit = when {
+                    gpuMode.minimalAnimations -> fadeOut(tween(0))
+                    gpuMode.simpleTransitions -> fadeOut(tween(100))
+                    else -> slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 360f)) { directionSign * it } + fadeOut(tween(120))
+                }
 
                 AnimatedVisibility(
                     visible = showSettings,

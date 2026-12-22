@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.hk.dial.ui.components.DialText as Text
+import com.hk.dial.ui.scale.LocalUiScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,14 +105,14 @@ private val keypadRows = listOf(
     listOf(KeyDef("*"), KeyDef("0", "+"), KeyDef("#")),
 )
 
-private val KeySizeMax = 72.dp
-private val KeySizeMin = 44.dp
-private val KeyGapH = 20.dp
-private val KeyGapV = 12.dp
-private val NumberAreaHeight = 64.dp
+private val KeySizeMaxBase = 72.dp
+private val KeySizeMinBase = 44.dp
+private val KeyGapHBase = 20.dp
+private val KeyGapVBase = 12.dp
+private val NumberAreaHeightBase = 64.dp
 
 /** Height permanently reserved for the suggestion list so it can never move the dialpad. */
-private val SuggestionAreaHeight = 132.dp
+private val SuggestionAreaHeightBase = 132.dp
 
 @Composable
 fun KeypadScreen(
@@ -183,15 +184,22 @@ fun KeypadScreen(
             // 2. suggestions: reserved height, only its content animates,
             // 3. bottom: dialpad + call/backspace anchored above the navigation bar.
             // The flexible spacer only ever absorbs the suggestions, never the dialpad.
-            val topZoneHeight = 44.dp + 8.dp + NumberAreaHeight
-            val keypadFixed = KeyGapV * 3 + 12.dp
-            val keySize = ((maxHeight - topZoneHeight - SuggestionAreaHeight - keypadFixed) / 5)
-                .coerceIn(KeySizeMin, KeySizeMax)
+            val uiScale = LocalUiScale.current
+            val keyGapH = uiScale.w(KeyGapHBase, min = 12.dp, max = 28.dp)
+            val keyGapV = uiScale.h(KeyGapVBase, min = 8.dp, max = 18.dp)
+            val numberAreaHeight = uiScale.h(NumberAreaHeightBase, min = 56.dp, max = 84.dp)
+            val suggestionAreaHeight = uiScale.h(SuggestionAreaHeightBase, min = 96.dp, max = 170.dp)
+            val topZoneHeight = uiScale.h(44.dp, min = 40.dp, max = 56.dp) + uiScale.h(8.dp, min = 6.dp, max = 12.dp) + numberAreaHeight
+            val keypadFixed = keyGapV * 3 + uiScale.h(12.dp, min = 8.dp, max = 16.dp)
+            val keySizeByHeight = ((maxHeight - topZoneHeight - suggestionAreaHeight - keypadFixed) / 5)
+            val keySizeByWidth = ((maxWidth - keyGapH * 2) / 3)
+            val keySize = minOf(keySizeByHeight, keySizeByWidth)
+                .coerceIn(uiScale.u(KeySizeMinBase, min = 44.dp, max = 56.dp), uiScale.u(KeySizeMaxBase, min = 64.dp, max = 84.dp))
 
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.fillMaxWidth().height(44.dp),
+                        Modifier.fillMaxWidth().height(uiScale.h(44.dp, min = 40.dp, max = 56.dp)),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -210,7 +218,7 @@ fun KeypadScreen(
                                 )
                                 // The gap lives inside the animated content, so it grows and
                                 // shrinks with the button instead of snapping in first.
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(uiScale.w(8.dp, min = 6.dp, max = 12.dp)))
                             }
                         }
                         AnimatedVisibility(
@@ -280,8 +288,10 @@ fun KeypadScreen(
 
                 // Suggestions zone: fixed reservation, animated card inside. Because the
                 // dialpad lives in its own bottom zone, showing/hiding this never moves it.
+                Spacer(Modifier.weight(0.35f))
+
                 Box(
-                    modifier = Modifier.fillMaxWidth().height(SuggestionAreaHeight),
+                    modifier = Modifier.fillMaxWidth().height(suggestionAreaHeight),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     SuggestionCard(
@@ -293,12 +303,12 @@ fun KeypadScreen(
                     )
                 }
 
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(uiScale.h(8.dp, min = 4.dp, max = 12.dp)))
 
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     keypadRows.forEachIndexed { index, row ->
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(KeyGapH),
+                            horizontalArrangement = Arrangement.spacedBy(keyGapH),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             row.forEach { key ->
@@ -323,18 +333,18 @@ fun KeypadScreen(
                                 )
                             }
                         }
-                        if (index != keypadRows.lastIndex) Spacer(Modifier.height(KeyGapV))
+                        if (index != keypadRows.lastIndex) Spacer(Modifier.height(keyGapV))
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(uiScale.h(12.dp, min = 8.dp, max = 16.dp)))
 
                     Row(
-                        modifier = Modifier.width(keySize * 3 + KeyGapH * 2),
+                        modifier = Modifier.width(keySize * 3 + keyGapH * 2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.size(keySize))
 
-                        Spacer(Modifier.width(KeyGapH))
+                        Spacer(Modifier.width(keyGapH))
 
                         Box(Modifier.size(keySize), contentAlignment = Alignment.Center) {
                             Box(
@@ -377,7 +387,7 @@ fun KeypadScreen(
                             }
                         }
 
-                        Spacer(Modifier.width(KeyGapH))
+                        Spacer(Modifier.width(keyGapH))
 
                         Box(Modifier.size(keySize), contentAlignment = Alignment.Center) {
                             BackspaceButton(
@@ -431,6 +441,8 @@ private fun GlassCircleButton(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
+    val uiScale = LocalUiScale.current
+    val buttonSize = uiScale.u(44.dp, min = 40.dp, max = 52.dp)
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.86f else 1f,
@@ -439,7 +451,7 @@ private fun GlassCircleButton(
     )
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -462,7 +474,7 @@ private fun GlassCircleButton(
             SfIcon(
                 icon,
                 contentDescription = contentDescription,
-                size = 20.dp,
+                size = (buttonSize.value * 0.45f).dp,
                 tint = LocalGlassColors.current.content,
             )
         }
@@ -475,6 +487,8 @@ private fun PopoverIconAction(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
+    val uiScale = LocalUiScale.current
+    val actionSize = uiScale.u(40.dp, min = 36.dp, max = 48.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -484,7 +498,7 @@ private fun PopoverIconAction(
     )
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(actionSize)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -496,7 +510,7 @@ private fun PopoverIconAction(
         SfIcon(
             icon,
             contentDescription = contentDescription,
-            size = 18.dp,
+            size = (actionSize.value * 0.45f).dp,
             tint = LocalGlassColors.current.accent,
         )
     }
@@ -509,17 +523,18 @@ private fun NumberDisplay(
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val uiScale = LocalUiScale.current
     val display = formatDialNumber(number)
     val fontSize = when {
-        display.length <= 10 -> 38.sp
-        display.length <= 14 -> 32.sp
-        display.length <= 18 -> 26.sp
-        else -> 22.sp
+        display.length <= 10 -> uiScale.sp(38.sp, min = 30.sp, max = 44.sp)
+        display.length <= 14 -> uiScale.sp(32.sp, min = 26.sp, max = 38.sp)
+        display.length <= 18 -> uiScale.sp(26.sp, min = 22.sp, max = 32.sp)
+        else -> uiScale.sp(22.sp, min = 18.sp, max = 28.sp)
     }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(NumberAreaHeight)
+            .height(uiScale.h(NumberAreaHeightBase, min = 56.dp, max = 84.dp))
             .clip(RoundedCornerShape(8.dp))
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
