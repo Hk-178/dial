@@ -116,7 +116,7 @@ fun CallsScreen(
     onSelectionChanged: (com.hk.dial.ui.SelectionBarState) -> Unit = {},
     clearSelectionTick: Int = 0,
     onOpenSettings: () -> Unit = {},
-    onOpenContact: (CallGroup, String?) -> Unit = { _, _ -> },
+    onOpenContact: (CallGroup, String?, String?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val viewModel = remember { CallsViewModel(context) }
@@ -132,17 +132,20 @@ fun CallsScreen(
     }
     val groups = remember(state) { viewModel.visibleGroups() }
     val sections = remember(groups) { buildCallSections(groups) }
-    // The call log's cached photo can be missing or a thumbnail; prefer the live contact photo.
+    // The call log's cached photo/name can be stale after contact edits; prefer live contacts.
     var contactPhotos by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(Unit) {
-        contactPhotos = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    var contactNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(groups) {
+        val contacts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching { ContactsRepository(context).loadAll() }.getOrDefault(emptyList())
-                .flatMap { contact ->
-                    val photo = contact.photoUri ?: return@flatMap emptyList()
-                    contact.numbers.map { normalizePhoneNumber(it) to photo }
-                }
-                .toMap()
         }
+        contactPhotos = contacts.flatMap { contact ->
+            val photo = contact.photoUri ?: return@flatMap emptyList()
+            contact.numbers.map { normalizePhoneNumber(it) to photo }
+        }.toMap()
+        contactNames = contacts.flatMap { contact ->
+            contact.numbers.map { normalizePhoneNumber(it) to contact.name }
+        }.filter { it.second.isNotBlank() }.toMap()
     }
     val listState = rememberLazyListState()
     val nearEnd by remember {
@@ -295,6 +298,7 @@ fun CallsScreen(
                                                 group = group,
                                                 showTopSeparator = index > 0,
                                                 resolvedPhotoUri = contactPhotos[normalizePhoneNumber(group.number)],
+                                                resolvedName = contactNames[normalizePhoneNumber(group.number)],
                                                 selected = group.key in state.selectedIds,
                                                 selectionMode = state.selectionMode,
                                                 onClick = {
@@ -306,7 +310,7 @@ fun CallsScreen(
                                                     else viewModel.toggleSelection(group)
                                                 },
                                                 onInfoClick = {
-                                                    onOpenContact(group, contactPhotos[normalizePhoneNumber(group.number)])
+                                                    onOpenContact(group, contactPhotos[normalizePhoneNumber(group.number)], contactNames[normalizePhoneNumber(group.number)])
                                                 },
                                             )
                                         }

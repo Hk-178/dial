@@ -157,17 +157,19 @@ class ContactWriter(private val context: Context) {
     private fun readNameParts(rawId: Long): ContactNameParts {
         resolver.query(
             Data.CONTENT_URI,
-            arrayOf(StructuredName.GIVEN_NAME, StructuredName.MIDDLE_NAME, StructuredName.FAMILY_NAME),
+            arrayOf(StructuredName.DISPLAY_NAME, StructuredName.GIVEN_NAME, StructuredName.MIDDLE_NAME, StructuredName.FAMILY_NAME),
             "${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} = ?",
             arrayOf(rawId.toString(), StructuredName.CONTENT_ITEM_TYPE),
             null,
         )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                return ContactNameParts(
-                    first = cursor.getString(0).orEmpty(),
-                    middle = cursor.getString(1).orEmpty(),
-                    last = cursor.getString(2).orEmpty(),
-                )
+                val display = cursor.getString(0).orEmpty()
+                val first = cursor.getString(1).orEmpty()
+                val middle = cursor.getString(2).orEmpty()
+                val last = cursor.getString(3).orEmpty()
+                val parts = ContactNameParts(first = first, middle = middle, last = last)
+                if (parts.displayName.isNotBlank()) return parts
+                if (display.isNotBlank()) return ContactNameParts(first = display)
             }
         }
         return ContactNameParts()

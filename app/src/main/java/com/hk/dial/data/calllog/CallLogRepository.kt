@@ -6,6 +6,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
+import android.provider.ContactsContract
 import android.database.Cursor
 import com.hk.dial.util.normalizePhoneNumber
 import kotlinx.coroutines.Dispatchers
@@ -34,11 +35,13 @@ class CallLogRepository(private val context: Context) {
     fun observeChanges(): Flow<Unit> = callbackFlow {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
+                invalidateCache()
                 trySend(Unit)
             }
         }
         runCatching {
             resolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
+            resolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
         }.onFailure {
             trySend(Unit)
             close()

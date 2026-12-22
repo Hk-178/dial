@@ -45,8 +45,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hk.dial.R
-import com.hk.dial.data.update.ReleaseInfo
 import com.hk.dial.data.update.UpdateChecker
+import com.hk.dial.data.update.UpdateCheckResult
+import com.hk.dial.data.update.UpdateInfo
 import com.hk.dial.telecom.IncomingCallNotification
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.calls.DockClearance
@@ -56,6 +57,9 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
@@ -75,7 +79,7 @@ private sealed class UpdateState {
     data object Idle : UpdateState()
     data object Checking : UpdateState()
     data class UpToDate(val current: String) : UpdateState()
-    data class Available(val release: ReleaseInfo, val current: String) : UpdateState()
+    data class Available(val info: UpdateInfo, val current: String) : UpdateState()
     data class Error(val message: String) : UpdateState()
 }
 
@@ -98,6 +102,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0f) }
     var downloadedApk by remember { mutableStateOf<File?>(null) }
+    var updateAlert by remember { mutableStateOf<String?>(null) }
     val colors = LocalGlassColors.current
     val roleManager = remember { context.getSystemService(RoleManager::class.java) }
     var isDefaultDialer by remember { mutableStateOf(runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)) }
@@ -110,26 +115,31 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     fun checkForUpdates() {
-        showUpdateSheet = true
         downloadedApk = null
         downloadProgress = 0f
         downloading = false
         updateState = UpdateState.Checking
+        showUpdateSheet = false
         scope.launch {
-            updateState = runCatching {
-                val release = UpdateChecker.fetchLatest()
-                val current = UpdateChecker.currentVersionName(context)
-                if (UpdateChecker.isNewer(release.tag, current)) {
-                    UpdateState.Available(release, current)
-                } else {
-                    UpdateState.UpToDate(current)
+            when (val result = UpdateChecker.checkForUpdates(context)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    updateState = UpdateState.Available(result.info, UpdateChecker.currentVersionName(context))
+                    showUpdateSheet = true
                 }
-            }.getOrElse { UpdateState.Error(it.message ?: "Could not check for updates") }
+                is UpdateCheckResult.UpToDate -> {
+                    updateState = UpdateState.UpToDate(result.currentVersion)
+                    updateAlert = "Dial ${result.currentVersion} is up to date."
+                }
+                is UpdateCheckResult.Failed -> {
+                    updateState = UpdateState.Error(result.message)
+                    updateAlert = result.message
+                }
+            }
         }
     }
 
-    fun startDownload(release: ReleaseInfo) {
-        val url = release.apkUrl
+    fun startDownload(info: UpdateInfo) {
+        val url = info.downloadUrl
         if (url.isNullOrBlank()) {
             Toast.makeText(context, "No APK found in this release", Toast.LENGTH_SHORT).show()
             return
@@ -140,7 +150,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         downloadedApk = null
         scope.launch {
             val result = runCatching {
-                UpdateChecker.downloadApk(context, url, "Dial-${release.tag}.apk") { progress ->
+                UpdateChecker.downloadUpdateApk(context, url, info.latestVersion) { progress ->
                     downloadProgress = progress
                 }
             }
@@ -158,10 +168,10 @@ fun SettingsScreen(onBack: () -> Unit) {
     fun installApk(file: File) {
         if (!UpdateChecker.canInstallPackages(context)) {
             Toast.makeText(context, "Allow Dial to install apps from this source", Toast.LENGTH_LONG).show()
-            context.startActivity(UpdateChecker.unknownSourcesIntent(context))
+            UpdateChecker.openInstallPermissionSettings(context)
             return
         }
-        runCatching { context.startActivity(UpdateChecker.installIntent(context, file)) }
+        runCatching { UpdateChecker.installApk(context, file) }
             .onFailure { Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show() }
     }
 
@@ -309,6 +319,17 @@ fun SettingsScreen(onBack: () -> Unit) {
                         })
                     },
                 )
+                GlasmioListRow(
+                    title = "Call recording access",
+                    subtitle = "Enable Dial accessibility for better recording",
+                    systemName = "mic.fill",
+                    showTopSeparator = true,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    },
+                )
             }
 
             Spacer(Modifier.height(16.dp))
@@ -367,21 +388,32 @@ fun SettingsScreen(onBack: () -> Unit) {
         )
     }
 
+    GlasmioAlertDialog(
+        visible = updateAlert != null,
+        title = "Updates",
+        message = updateAlert,
+        onDismissRequest = { updateAlert = null },
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = "OK",
+                onClick = { updateAlert = null },
+                role = GlasmioAlertButtonRole.Cancel,
+            )
+        ),
+    )
+
     LaunchedEffect(Unit) {
         if (UpdateChecker.autoCheckEnabled(context)) {
             // Silent check; only surface sheet when an update exists.
-            val result = runCatching {
-                val release = UpdateChecker.fetchLatest()
-                val current = UpdateChecker.currentVersionName(context)
-                if (UpdateChecker.isNewer(release.tag, current)) release to current else null
-            }.getOrNull()
-            if (result != null) {
-                val (release, current) = result
-                updateState = UpdateState.Available(release, current)
-                downloadedApk = null
-                downloadProgress = 0f
-                downloading = false
-                showUpdateSheet = true
+            when (val result = UpdateChecker.checkForUpdates(context)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    updateState = UpdateState.Available(result.info, UpdateChecker.currentVersionName(context))
+                    downloadedApk = null
+                    downloadProgress = 0f
+                    downloading = false
+                    showUpdateSheet = true
+                }
+                else -> Unit
             }
         }
     }
@@ -445,13 +477,7 @@ private fun AboutPage(onClose: () -> Unit) {
             DialText("Dial", style = IosTypography.title2, color = colors.content)
             Spacer(Modifier.height(4.dp))
             DialText("Version $version", style = IosTypography.subheadline, color = colors.secondaryContent)
-            Spacer(Modifier.height(14.dp))
-            DialText(
-                "don't worry if you have no iphone your dialer can look like one",
-                style = IosTypography.body,
-                color = colors.secondaryContent,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
+
         }
 
         Spacer(Modifier.height(24.dp))
@@ -495,14 +521,15 @@ private fun UpdateSheet(
     downloadProgress: Float,
     downloadedApk: File?,
     onDismiss: () -> Unit,
-    onDownload: (ReleaseInfo) -> Unit,
+    onDownload: (UpdateInfo) -> Unit,
     onInstall: (File) -> Unit,
 ) {
     val colors = LocalGlassColors.current
-    val release = (state as? UpdateState.Available)?.release
+    val updateInfo = (state as? UpdateState.Available)?.info
 
     GlasmioBottomSheet(
         onDismissRequest = onDismiss,
+        skipPartiallyExpanded = false,
         title = when (state) {
             is UpdateState.Checking -> "Checking for updates"
             is UpdateState.UpToDate -> "You're up to date"
@@ -536,7 +563,7 @@ private fun UpdateSheet(
                 }
                 is UpdateState.Available -> {
                     DialText(
-                        "${state.release.name} (${state.release.tag})",
+                        "Dial ${state.info.latestVersion}",
                         style = IosTypography.headline,
                         color = colors.content,
                     )
@@ -552,13 +579,13 @@ private fun UpdateSheet(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .height(220.dp)
+                            .weight(1f, fill = false)
                             .clip(RoundedCornerShape(16.dp))
                             .background(colors.container.copy(alpha = 0.35f))
                             .verticalScroll(rememberScrollState())
                             .padding(12.dp),
                     ) {
-                        ReleaseNotesText(state.release.notes)
+                        ReleaseNotesText(state.info.releaseNotes)
                     }
                     Spacer(Modifier.height(16.dp))
                     AnimatedVisibility(visible = downloading || downloadedApk != null) {
@@ -602,12 +629,12 @@ private fun UpdateSheet(
                         }
                     } else {
                         GlasmioButton(
-                            onClick = { release?.let(onDownload) },
+                            onClick = { updateInfo?.let(onDownload) },
                             modifier = Modifier.weight(1f),
                             size = GlasmioButtonSize.Large,
                             emphasis = GlassEmphasis.Prominent,
                             navigationSurfaceColor = DialGreen,
-                            enabled = !downloading && release?.apkUrl != null,
+                            enabled = !downloading && updateInfo?.downloadUrl != null,
                         ) {
                             DialText(
                                 if (downloading) "Downloading..." else "Download",

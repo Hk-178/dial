@@ -152,9 +152,11 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
             }
             if (match != null) {
                 resolvedId = match.id
+                displayName = match.name
                 starred = match.starred
                 if (displayPhotoUri == null) displayPhotoUri = match.photoUri
-                displayNumbers = (displayNumbers + match.numbers).distinct()
+                displayNumbers = (match.numbers + displayNumbers).distinct().filter { it.isNotBlank() }
+                if (displayPhotoUri.isNullOrBlank()) displayPhotoUri = match.photoUri
             }
         } else {
             starred = args.starred ?: starred
@@ -225,6 +227,8 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                         DetailAction("Share", "square.and.arrow.up") { shareVCard(context, displayName, displayNumbers) }
                         if (resolvedId != null) {
                             DetailAction("Edit", "pencil") { editing = true }
+                        } else {
+                            DetailAction("Add to contacts", "person.crop.circle.badge.plus") { addToContacts(context, primaryNumber) }
                         }
                     }
 
@@ -566,6 +570,15 @@ private fun placeCall(context: Context, number: String) {
 private fun messageNumber(context: Context, number: String) {
     if (number.isBlank()) return
     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(number)}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+private fun addToContacts(context: Context, number: String) {
+    if (number.isBlank()) return
+    val intent = Intent(ContactsContract.Intents.Insert.ACTION)
+        .setType(ContactsContract.RawContacts.CONTENT_TYPE)
+        .putExtra(ContactsContract.Intents.Insert.PHONE, number)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }
 }

@@ -239,26 +239,37 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
             Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
             return
         }
-        val next = MediaRecorder(context)
-        val started = runCatching {
-            next.setAudioSource(MediaRecorder.AudioSource.MIC)
-            next.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            next.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            next.setOutputFile(descriptor.fileDescriptor)
-            next.prepare()
-            next.start()
+        recordingFd = descriptor
+        fun tryStart(source: Int, fd: ParcelFileDescriptor): MediaRecorder {
+            return MediaRecorder(context).apply {
+                setAudioSource(source)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setOutputFile(fd.fileDescriptor)
+                prepare()
+                start()
+            }
         }
+
+        val started = runCatching { tryStart(MediaRecorder.AudioSource.VOICE_RECOGNITION, descriptor) }
+            .recoverCatching {
+                runCatching { descriptor.close() }
+                val fd2 = CallRecordingStore.openForWrite(context, uri)
+                    ?: throw IllegalStateException("Could not reopen recording file")
+                recordingFd = fd2
+                tryStart(MediaRecorder.AudioSource.MIC, fd2)
+            }
         if (started.isSuccess) {
-            recorder = next
-            recordingFd = descriptor
+            recorder = started.getOrNull()
             recordingUri = uri
             recordingStart = SystemClock.elapsedRealtime()
             recording = true
             Toast.makeText(context, "Recording started", Toast.LENGTH_SHORT).show()
         } else {
-            runCatching { next.release() }
-            runCatching { descriptor.close() }
+            runCatching { recordingFd?.close() }
             CallRecordingStore.discard(context, uri)
+            recordingUri = null
+            recordingFd = null
             Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
         }
     }

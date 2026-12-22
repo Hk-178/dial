@@ -130,7 +130,9 @@ fun ContactEditScreen(
     val storedPhoto = rememberContactPhoto(if (removePhoto) null else initialPhotoUri)
     val preview = pendingPreview ?: storedPhoto
 
+    var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(contactId) {
+        if (loaded) return@LaunchedEffect
         val data = withContext(Dispatchers.IO) { ContactWriter(context).readEditData(contactId) }
         if (data != null) {
             nameParts = if (data.nameParts.displayName.isBlank()) nameParts else data.nameParts
@@ -139,6 +141,7 @@ fun ContactEditScreen(
             ringtone = data.ringtone
             notes = data.notes
         }
+        loaded = true
     }
 
     fun openCrop(uri: Uri?, wallpaper: Boolean) {

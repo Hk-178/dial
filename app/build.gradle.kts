@@ -21,7 +21,7 @@ android {
         minSdk = 31
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
     }
 
     signingConfigs {
@@ -88,7 +88,6 @@ android {
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
@@ -101,23 +100,3 @@ dependencies {
     implementation("io.github.neoruaa.glasmio:glasmio-icons:0.1.7")
 }
 
-androidComponents {
-    onVariants { variant ->
-        val cap = variant.name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-        val scriptPath = rootProject.file("tools/trim_symbols.py").absolutePath
-        val allowlistPath = rootProject.file("tools/used-symbols.txt").absolutePath
-        tasks.matching { it.name == "merge${cap}Assets" }.configureEach {
-            doLast {
-                val assetsDir = outputs.files.files.firstOrNull { it.isDirectory } ?: outputs.files.files.first()
-                val root = assetsDir.walkTopDown().firstOrNull { it.isDirectory && File(it, "glasmio/sfcompose/index.sfc").exists() }
-                    ?: assetsDir
-                val cmd = listOf("python3", scriptPath, "--assets-dir", root.absolutePath, "--allowlist", allowlistPath)
-                val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
-                val out = proc.inputStream.bufferedReader().readText()
-                val code = proc.waitFor()
-                println(out)
-                if (code != 0) throw RuntimeException("trim_symbols failed:\n$out")
-            }
-        }
-    }
-}
