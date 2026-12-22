@@ -40,9 +40,24 @@
   <img src="docs/screenshots/call-recorder.jpg" width="30%" alt="Call recording" />
 </p>
 
+## Permissions
+
+Dial asks only for permissions needed for dialer features:
+
+- **Phone / Call logs** — to place calls and show your call history.
+- **Contacts** — to show, search, and edit your contacts.
+- **Notifications** — to show call-related notifications.
+- **Microphone / Audio** — for call recording controls.
+- **Display over other apps** — to show the incoming call banner while you use your phone.
+- **Accessibility (optional, for call recording)** — Android may require this for call recording on some devices. You can enable it in Settings if you want to use call recording.
+
+On some Android versions, you may need to allow **Restricted settings** in App info before setting Dial as the default dialer.
+
+Android may show Play Protect or other warnings (including around accessibility/settings) because of Android policy changes affecting independent/unverified developers. Dial does not collect or upload your data; everything stays on your device.
+
 ## Call recording note
 
-Call recording behavior depends on Android version, device, ROM, and call audio routing. Dial requests microphone/storage permissions and includes an Accessibility service option for better capture on some devices, but recording availability/quality is device-dependent.
+Call recording behavior depends on Android version, device, ROM, and call audio routing. It is best-effort and device-dependent.
 
 ## Credits
 
