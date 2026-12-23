@@ -36,6 +36,7 @@ This update is mostly about the call experience: one clean in-call layout, real 
 
 ## Fixes
 
+- The in-app installer now opens after downloading an update - previously it could show “Could not open installer”.
 - Fixed a crash when the full-screen call prompt appeared.
 - Answer no longer does nothing when the call screen was opened from the incoming banner.
 - A fast double-tap can no longer end a call you just answered.

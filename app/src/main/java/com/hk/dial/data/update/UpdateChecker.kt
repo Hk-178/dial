@@ -170,7 +170,8 @@ object UpdateChecker {
     }
 
     fun installApk(context: Context, file: File) {
-        val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
+        // Must match the "shared" cache-path exposed by the FileProvider.
+        val shareDir = File(context.cacheDir, "shared").apply { mkdirs() }
         val staged = File(shareDir, file.name)
         file.copyTo(staged, overwrite = true)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", staged)

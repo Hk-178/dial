@@ -217,7 +217,10 @@ fun SettingsScreen(onBack: () -> Unit) {
             return
         }
         runCatching { UpdateChecker.installApk(context, file) }
-            .onFailure { Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show() }
+            .onFailure {
+                android.util.Log.e("DialUpdate", "Could not open the installer for ${file.name}", it)
+                Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show()
+            }
     }
 
     // Local contacts are only offered for moving while a Google account is the default.
@@ -1013,7 +1016,10 @@ fun AutoUpdatePrompt() {
                     UpdateChecker.openInstallPermissionSettings(context)
                 } else {
                     runCatching { UpdateChecker.installApk(context, file) }
-                        .onFailure { Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show() }
+                        .onFailure {
+                            android.util.Log.e("DialUpdate", "Could not open the installer for ${file.name}", it)
+                            Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show()
+                        }
                 }
             },
         )

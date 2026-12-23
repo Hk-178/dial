@@ -21,6 +21,7 @@ In-call overhaul, conference calling, contact accounts, and Trash.
 
 ### Fixes
 
+- The in-app installer now opens after downloading an update (it previously failed with "Could not open installer" because the staged APK path was not exposed by the FileProvider).
 - Fixed a crash when the full-screen call prompt appeared.
 - Answer no longer does nothing after opening the call from the incoming banner, and a fast double-tap can no longer end an answered call.
 - The on-hold bar no longer stays with a "Swap" action after a waiting call ends unanswered.

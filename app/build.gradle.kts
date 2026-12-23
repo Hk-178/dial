@@ -20,7 +20,7 @@ android {
         applicationId = "com.hk.dial"
         minSdk = 31
         targetSdk = 37
-        versionCode = 2
+        versionCode = 4
         versionName = "1.5.0"
     }
 
