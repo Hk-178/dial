@@ -59,7 +59,7 @@ fun ContactsScreen(
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf(TextFieldValue("")) }
+    var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var active by rememberSaveable { mutableStateOf(false) }
     var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }

@@ -3,7 +3,7 @@ package com.hk.dial.ui
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -177,6 +178,7 @@ fun RootShell(
     val colors = LocalGlassColors.current
     val gpuMode = PerfMode.effective
     val reduceEffects = gpuMode.disableBackdropCapture
+    val tabStateHolder = rememberSaveableStateHolder()
     GlasmioBackdropHost(
         sampledColor = Color.Black,
         modifier = Modifier.fillMaxSize(),
@@ -188,11 +190,29 @@ fun RootShell(
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .then(if (reduceEffects) Modifier else Modifier.layerBackdrop(contentBackdrop)),
                 ) {
-                    Crossfade(
+                    AnimatedContent(
                         targetState = tab,
-                        animationSpec = tween(durationMillis = 0),
+                        transitionSpec = {
+                            // Direction follows the navbar order; any jump is a single slide.
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val duration = when {
+                                gpuMode.minimalAnimations -> 0
+                                gpuMode.shortTransitions -> 120
+                                else -> 250
+                            }
+                            val easing = LinearOutSlowInEasing
+                            (slideInHorizontally(
+                                animationSpec = tween(duration, easing = easing),
+                                initialOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth },
+                            ) + fadeIn(tween(duration, easing = easing))) togetherWith
+                                (slideOutHorizontally(
+                                    animationSpec = tween(duration, easing = easing),
+                                    targetOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth },
+                                ) + fadeOut(tween(duration, easing = easing)))
+                        },
                         label = "rootTab",
                     ) { current ->
+                        tabStateHolder.SaveableStateProvider(current.name) {
                         when (current) {
                             DialTab.Favourites -> FavouritesScreen(
                                 onSelectionChanged = { selection = it },
@@ -234,11 +254,25 @@ fun RootShell(
                                     selectTab(DialTab.Contacts)
                                 },
                                 onAddContact = { number ->
-                                    detail = ContactDetailArgs(number = number, startEditing = true)
+                                    // A saved number opens its info page; only an
+                                    // unknown number opens the new-contact editor.
+                                    val saved = com.hk.dial.data.directory.NumberDirectory.get(context)
+                                        .snapshot.value
+                                        .contactFor(number, com.hk.dial.util.phoneCountryIso(context))
+                                    detail = if (saved != null) {
+                                        ContactDetailArgs(contactId = saved.id, number = number)
+                                    } else {
+                                        ContactDetailArgs(number = number, startEditing = true)
+                                    }
+                                },
+                                // Tapping a suggestion opens the contact's info page.
+                                onOpenContact = { contactId, number ->
+                                    detail = ContactDetailArgs(contactId = contactId, number = number)
                                 },
                                 prefillNumber = keypadPrefill,
                                 onPrefillConsumed = { keypadPrefill = null },
                             )
+                        }
                         }
                     }
 

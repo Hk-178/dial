@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hk.dial.R
+import com.hk.dial.data.contacts.ContactAccount
+import com.hk.dial.data.contacts.ContactAccounts
+import com.hk.dial.data.contacts.ContactWriter
 import com.hk.dial.data.update.UpdateChecker
 import com.hk.dial.data.update.UpdateCheckResult
 import com.hk.dial.data.update.UpdateInfo
@@ -100,6 +104,12 @@ fun SettingsScreen(onBack: () -> Unit) {
     val nameFormat = remember { mutableStateOf(prefs.getString("name_format", "First name first") ?: "First name first") }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var formatMenuExpanded by remember { mutableStateOf(false) }
+    val contactAccounts = remember(context) { ContactAccounts.available(context) }
+    var defaultAccount by remember(context) { mutableStateOf(ContactAccounts.defaultOrFirst(context)) }
+    var accountMenuExpanded by remember { mutableStateOf(false) }
+    var localContactCount by remember { mutableStateOf(0) }
+    var showMoveConfirm by remember { mutableStateOf(false) }
+    var movingContacts by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var showPermissions by remember { mutableStateOf(false) }
@@ -203,6 +213,34 @@ fun SettingsScreen(onBack: () -> Unit) {
             .onFailure { Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show() }
     }
 
+    // Local contacts are only offered for moving while a Google account is the default.
+    LaunchedEffect(defaultAccount) {
+        localContactCount = if (defaultAccount.isLocal) 0 else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            ContactWriter(context).localContactCount()
+        }
+    }
+
+    fun moveLocalContacts(account: ContactAccount) {
+        if (movingContacts || account.isLocal) return
+        movingContacts = true
+        scope.launch {
+            val (moved, skipped) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ContactWriter(context).moveLocalContacts(account.name.orEmpty(), account.type.orEmpty())
+            }
+            movingContacts = false
+            localContactCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ContactWriter(context).localContactCount()
+            }
+            com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
+            val detail = if (skipped > 0) {
+                "Moved $moved · skipped $skipped duplicate${if (skipped == 1) "" else "s"}"
+            } else {
+                "Moved $moved contact${if (moved == 1) "" else "s"}"
+            }
+            Toast.makeText(context, detail, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     BackHandler(enabled = showGpuMode) { showGpuMode = false }
     BackHandler(enabled = showRingtones) { showRingtones = false }
     BackHandler(enabled = showPermissions) { showPermissions = false }
@@ -273,6 +311,55 @@ fun SettingsScreen(onBack: () -> Unit) {
             DialText("Contacts", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
             GlasmioGroupedList {
                 GlasmioMenu(
+                    expanded = accountMenuExpanded,
+                    onExpandedChange = { accountMenuExpanded = it },
+                    itemCount = contactAccounts.size,
+                    reserveCheckmarkSpace = true,
+                    menuWidth = 300.dp,
+                    anchor = { open ->
+                        GlasmioListRow(
+                            title = "New contacts save to",
+                            systemName = "person.crop.circle.badge.plus",
+                            showTopSeparator = false,
+                            showDisclosure = true,
+                            onClick = open,
+                            trailing = {
+                                // Only the email ellipsizes; the option name keeps its space.
+                                DialText(
+                                    defaultAccount.label,
+                                    style = IosTypography.body,
+                                    color = colors.secondaryContent,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 150.dp),
+                                )
+                            },
+                        )
+                    },
+                ) { backdrop, close ->
+                    contactAccounts.forEach { account ->
+                        GlasmioMenuItem(
+                            title = account.label,
+                            subtitle = if (account.isLocal) "Stored on this phone" else null,
+                            onClick = {
+                                defaultAccount = account
+                                ContactAccounts.saveDefault(context, account)
+                                close()
+                            },
+                            checked = account.key == defaultAccount.key,
+                            backdrop = backdrop,
+                        )
+                    }
+                }
+                if (!defaultAccount.isLocal && localContactCount > 0) {
+                    GlasmioListRow(
+                        title = "Move local contacts",
+                        subtitle = "$localContactCount on this phone · duplicates are skipped",
+                        systemName = "arrow.right.circle",
+                        onClick = { showMoveConfirm = true },
+                    )
+                }
+                GlasmioMenu(
                     expanded = sortMenuExpanded,
                     onExpandedChange = { sortMenuExpanded = it },
                     itemCount = 2,
@@ -281,7 +368,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                         GlasmioListRow(
                             title = "Contact sort order",
                             detail = sortOrder.value,
-                            showTopSeparator = false,
                             onClick = open,
                         )
                     },
@@ -547,6 +633,28 @@ fun SettingsScreen(onBack: () -> Unit) {
             onInstall = { file -> installApk(file) },
         )
     }
+
+    GlasmioAlertDialog(
+        visible = showMoveConfirm,
+        title = "Move local contacts?",
+        message = "$localContactCount contact${if (localContactCount == 1) "" else "s"} stored only on this phone will be moved to ${defaultAccount.label}. Contacts already in that account with the same number are skipped.",
+        onDismissRequest = { showMoveConfirm = false },
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = "Cancel",
+                onClick = { showMoveConfirm = false },
+                role = GlasmioAlertButtonRole.Cancel,
+            ),
+            GlasmioAlertButtonSpec(
+                label = "Move",
+                onClick = {
+                    showMoveConfirm = false
+                    moveLocalContacts(defaultAccount)
+                },
+                role = GlasmioAlertButtonRole.Default,
+            ),
+        ),
+    )
 
     GlasmioAlertDialog(
         visible = showRemoveDefaultWallpaper,

@@ -93,6 +93,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     // Glasmio: https://github.com/NEORUAA/Glasmio (Apache-2.0)
     implementation("io.github.neoruaa.glasmio:glasmio-ui:0.1.7")

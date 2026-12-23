@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +118,7 @@ private val SuggestionAreaHeightBase = 132.dp
 fun KeypadScreen(
     onOpenContactsSearch: (String) -> Unit = {},
     onAddContact: (String) -> Unit = {},
+    onOpenContact: (contactId: Long, number: String) -> Unit = { _, _ -> },
     prefillNumber: String? = null,
     onPrefillConsumed: () -> Unit = {},
 ) {
@@ -137,6 +139,13 @@ fun KeypadScreen(
         }
     }
     val state = viewModel.state
+    // Keep typed input across tab switches; RootShell's SaveableStateHolder restores it.
+    var savedNumber by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.number) { savedNumber = state.number }
+    LaunchedEffect(savedNumber) {
+        val saved = savedNumber
+        if (saved != null && saved != state.number) viewModel.setNumber(saved)
+    }
     var pendingNumber by remember { mutableStateOf<String?>(null) }
     // Plain-text selection state: no input chrome, just a highlight plus actions.
     var selecting by remember { mutableStateOf(false) }
@@ -214,7 +223,9 @@ fun KeypadScreen(
                             }
                         }
                         AnimatedVisibility(
-                            visible = state.number.isNotEmpty(),
+                            // A saved number already has an info page; only offer
+                            // "add to contacts" when nothing matched.
+                            visible = state.number.isNotEmpty() && state.matches.isEmpty(),
                             enter = fadeIn(tween(150)) +
                                 expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f), expandFrom = Alignment.End),
                             exit = fadeOut(tween(120)) +
@@ -289,7 +300,7 @@ fun KeypadScreen(
                     SuggestionCard(
                         number = if (selecting) "" else state.number,
                         matches = state.matches,
-                        onPick = { viewModel.setNumber(it.number) },
+                        onPick = { onOpenContact(it.contact.id, it.number) },
                         onMore = { onOpenContactsSearch(state.number) },
                         onAdd = { onAddContact(state.number) },
                     )

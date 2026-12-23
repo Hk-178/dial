@@ -156,10 +156,10 @@ object CallRegistry {
     }
 
     fun setSpeaker(enabled: Boolean) {
-        setAudioRoute(if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE)
+        requestAudioRoute(if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE)
     }
 
-    fun setAudioRoute(route: Int) {
+    fun requestAudioRoute(route: Int) {
         val svc = service ?: return
         try {
             svc.setAudioRoute(route)
@@ -177,30 +177,35 @@ object CallRegistry {
         }
     }
 
-    fun answer(call: Call) {
+    /** Answers [call]; returns false when Telecom rejected the request. */
+    fun answer(call: Call): Boolean = try {
+        call.answer(VideoProfile.STATE_AUDIO_ONLY)
         answeredCalls += call
-        try {
-            call.answer(VideoProfile.STATE_AUDIO_ONLY)
-        } catch (t: Throwable) {
-            Log.e(TAG, "answer failed", t)
-        }
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "answer failed", t)
+        false
     }
 
-    fun decline(call: Call) {
+    /** Rejects [call]; returns false when Telecom rejected the request. */
+    fun decline(call: Call): Boolean {
         answeredCalls += call // handled by the user; don't classify as missed
-        try {
+        return try {
             call.reject(false, null)
+            true
         } catch (t: Throwable) {
             Log.e(TAG, "reject failed", t)
+            false
         }
     }
 
-    fun end(call: Call) {
-        try {
-            call.disconnect()
-        } catch (t: Throwable) {
-            Log.e(TAG, "disconnect failed", t)
-        }
+    /** Disconnects [call]; returns false when Telecom rejected the request. */
+    fun end(call: Call): Boolean = try {
+        call.disconnect()
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "disconnect failed", t)
+        false
     }
 
     fun selectPhoneAccount(call: TelecomCall, account: PhoneAccountHandle) {

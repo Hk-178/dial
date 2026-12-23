@@ -140,20 +140,22 @@ object IncomingCallOverlay {
 
         val decline = actionButton(Color.parseColor("#C94A3F"), R.drawable.ic_call_decline, "Decline") {
             val call = CallRegistry.calls.firstOrNull { it.incoming && it.state == android.telecom.Call.STATE_RINGING }?.call
-            if (call != null) CallRegistry.decline(call)
-            CallNotifications.cancelIncomingNotification(app)
-            dismiss(app)
+            // Keep the banner if the decline did not go through, so it can be retried.
+            if (call == null || CallRegistry.decline(call)) {
+                CallNotifications.cancelIncomingNotification(app)
+                dismiss(app)
+            }
         }
         val answer = actionButton(Color.parseColor("#5FCB48"), R.drawable.ic_call_answer, "Answer") {
             val call = CallRegistry.calls.firstOrNull { it.incoming && it.state == android.telecom.Call.STATE_RINGING }?.call
-            if (call != null) {
-                CallRegistry.answer(call)
+            // Only leave the ringing UI once Telecom accepted the answer.
+            if (call != null && CallRegistry.answer(call)) {
                 runCatching {
                     app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 }.onFailure { Log.e("DialCalls", "Could not open the in-call UI", it) }
+                CallNotifications.cancelIncomingNotification(app)
+                dismiss(app)
             }
-            CallNotifications.cancelIncomingNotification(app)
-            dismiss(app)
         }
         val spacer = View(app).apply { layoutParams = LinearLayout.LayoutParams(dp(14), 1) }
 

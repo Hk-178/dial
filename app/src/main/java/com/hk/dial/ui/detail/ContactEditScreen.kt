@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -47,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -61,8 +63,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hk.dial.data.contacts.CallWallpaperStore
+import com.hk.dial.data.contacts.ContactAccount
+import com.hk.dial.data.contacts.ContactAccounts
+import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.data.contacts.ContactEditData
 import com.hk.dial.data.contacts.ContactNameParts
 import com.hk.dial.data.contacts.ContactWriter
@@ -83,6 +89,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioMenu
+import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioPopover
 import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 import kotlinx.coroutines.Dispatchers
@@ -120,12 +128,23 @@ fun ContactEditScreen(
     val scope = rememberCoroutineScope()
     var nameParts by remember { mutableStateOf(ContactNameParts(first = initialName)) }
     var nameExpanded by remember { mutableStateOf(false) }
+    // New contacts are written into the chosen account; the default comes from
+    // Settings and an explicit pick is a one-off choice that does not change it.
+    val contactAccounts = remember(context) { ContactAccounts.available(context) }
+    val defaultAccount = remember(context) { ContactAccounts.defaultOrFirst(context) }
+    var saveTo by remember(context) { mutableStateOf<ContactAccount?>(null) }
+    var saveToMenuExpanded by remember { mutableStateOf(false) }
+    // Existing contacts keep living in their own account; it is shown, not changed.
+    val existingAccount by produceState<ContactAccount?>(null, contactId) {
+        value = contactId?.let { withContext(Dispatchers.IO) { ContactAccounts.accountFor(context, it) } }
+    }
     var numbers by remember { mutableStateOf(initialNumbers.map { EditableNumber(it) }) }
     var emails by remember { mutableStateOf<List<String>>(emptyList()) }
     var ringtone by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var showRemoveWallpaper by remember { mutableStateOf(false) }
+    var showSyncWarning by remember { mutableStateOf(false) }
     var syncWallpaperPhoto by rememberSaveable { mutableStateOf(contactId?.let { CallWallpaperStore.isSynced(context, it) } == true) }
     var pendingWallpaperPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var pendingPhoto by remember { mutableStateOf<ByteArray?>(null) }
@@ -134,9 +153,44 @@ fun ContactEditScreen(
     var cropSource by remember { mutableStateOf<ImageBitmap?>(null) }
     var cropForWallpaper by remember { mutableStateOf(false) }
     var hasWallpaper by remember { mutableStateOf(contactId?.let { CallWallpaperStore.has(context, it) } == true) }
+    var hasDefaultWallpaper by remember { mutableStateOf(CallWallpaperStore.hasDefault(context)) }
+    var wallpaperVersion by remember { mutableStateOf(0) }
+    val hasAnyWallpaper = hasWallpaper || pendingWallpaperPhoto != null || hasDefaultWallpaper
     val screenAspect = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.toFloat() }
     val storedPhoto = rememberContactPhoto(if (removePhoto) null else initialPhotoUri)
-    val preview = pendingPreview ?: storedPhoto
+    val syncedPreview = remember(contactId, syncWallpaperPhoto, wallpaperVersion, pendingWallpaperPhoto) {
+        if (!syncWallpaperPhoto) null else {
+            val wp = pendingWallpaperPhoto ?: CallWallpaperStore.readForContact(context, contactId)
+            wp?.let { CallWallpaperStore.profileFromWallpaper(it) }
+                ?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+        }
+    }
+    val preview = pendingPreview ?: syncedPreview ?: storedPhoto
+
+    /** Applies the upper-60% wallpaper crop as the contact's circular profile photo. */
+    fun applySyncedProfile(wallpaperBytes: ByteArray? = null) {
+        val bytes = wallpaperBytes ?: pendingWallpaperPhoto ?: CallWallpaperStore.readForContact(context, contactId)
+        if (bytes == null) return
+        val profile = CallWallpaperStore.profileFromWallpaper(bytes)
+        pendingPhoto = profile
+        pendingPreview = BitmapFactory.decodeByteArray(profile, 0, profile.size)?.asImageBitmap()
+        removePhoto = false
+        val id = contactId
+        if (id != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { ContactWriter(context).setPhoto(id, profile) }
+                if (ok) ContactsRepository.get(context).requestRefresh()
+            }
+        }
+    }
+
+    // If sync was enabled when only a wallpaper existed (or an older profile
+    // photo was kept), derive the profile circle from the current wallpaper.
+    LaunchedEffect(contactId, syncWallpaperPhoto) {
+        if (!syncWallpaperPhoto || contactId == null) return@LaunchedEffect
+        val wp = withContext(Dispatchers.IO) { CallWallpaperStore.readForContact(context, contactId) }
+        if (wp != null) applySyncedProfile(wp)
+    }
 
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(contactId) {
@@ -202,6 +256,8 @@ fun ContactEditScreen(
                         ringtone = ringtone,
                         notes = notes,
                         photo = pendingPhoto,
+                        accountName = (saveTo ?: defaultAccount).name,
+                        accountType = (saveTo ?: defaultAccount).type,
                     )
                 } else {
                     val ok = writer.save(
@@ -214,6 +270,11 @@ fun ContactEditScreen(
                         photo = pendingPhoto,
                         removePhoto = removePhoto,
                     )
+                    // Only an explicitly picked, different account moves the contact.
+                    val target = saveTo
+                    if (ok && target != null && target.key != existingAccount?.key) {
+                        writer.moveContact(id, target.name.orEmpty(), target.type.orEmpty())
+                    }
                     if (ok) id else null
                 }
             }
@@ -262,10 +323,64 @@ fun ContactEditScreen(
         Spacer(Modifier.height(16.dp))
         Column(Modifier.verticalScroll(rememberScrollState())) {
             GlasmioGroupedList {
+                // Same account picker as Settings, on every edit screen. A contact
+                // keeps its account unless the user explicitly picks another one.
+                val shownAccount = saveTo ?: existingAccount ?: defaultAccount
+                GlasmioMenu(
+                    expanded = saveToMenuExpanded,
+                    onExpandedChange = { saveToMenuExpanded = it },
+                    itemCount = contactAccounts.size + if (contactId == null) 1 else 0,
+                    reserveCheckmarkSpace = true,
+                    menuWidth = 300.dp,
+                    anchor = { open ->
+                        GlasmioListRow(
+                            title = "Save to",
+                            systemName = "person.crop.circle.badge.plus",
+                            showTopSeparator = false,
+                            showDisclosure = true,
+                            onClick = open,
+                            trailing = {
+                                DialText(
+                                    shownAccount.label,
+                                    style = IosTypography.body,
+                                    color = colors.secondaryContent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 150.dp),
+                                )
+                            },
+                        )
+                    },
+                ) { backdrop, close ->
+                    if (contactId == null) {
+                        GlasmioMenuItem(
+                            title = "Default",
+                            subtitle = defaultAccount.label,
+                            onClick = {
+                                saveTo = null
+                                close()
+                            },
+                            checked = saveTo == null,
+                            backdrop = backdrop,
+                        )
+                    }
+                    contactAccounts.forEach { account ->
+                        GlasmioMenuItem(
+                            title = account.label,
+                            subtitle = if (account.isLocal) "Stored on this phone" else null,
+                            onClick = {
+                                saveTo = account
+                                close()
+                            },
+                            checked = account.key == shownAccount.key,
+                            backdrop = backdrop,
+                        )
+                    }
+                }
                 GlasmioListRow(
                     title = "Contact photo",
-                    subtitle = if (syncWallpaperPhoto) "Set by wallpaper & profile" else if (preview != null) "Tap to change" else "No photo",
-                    showTopSeparator = false,
+                    subtitle = if (syncWallpaperPhoto) "Upper 60% of call wallpaper" else if (preview != null) "Tap to change" else "No photo",
+                    showTopSeparator = true,
                     enabled = !syncWallpaperPhoto,
                     onClick = { if (!syncWallpaperPhoto) pickImage.launch("image/*") },
                     leading = {
@@ -306,10 +421,21 @@ fun ContactEditScreen(
                 }
                 GlasmioListRow(
                     title = "Wallpaper & profile photo",
-                    subtitle = "Use one image for both (upper 60% for profile)",
+                    subtitle = when {
+                        !hasAnyWallpaper -> "Set a call wallpaper first"
+                        syncWallpaperPhoto -> "Using upper 60% of wallpaper"
+                        else -> "Use one image for both (upper 60% for profile)"
+                    },
                     systemName = "link",
+                    enabled = hasAnyWallpaper,
                     trailing = {
-                        GlasmioSwitch(checked = syncWallpaperPhoto, onCheckedChange = { syncWallpaperPhoto = it })
+                        GlasmioSwitch(
+                            checked = syncWallpaperPhoto,
+                            enabled = hasAnyWallpaper,
+                            onCheckedChange = { on ->
+                                if (on) showSyncWarning = true else syncWallpaperPhoto = false
+                            },
+                        )
                     },
                 )
                 if (contactId != null || syncWallpaperPhoto) {
@@ -499,6 +625,29 @@ fun ContactEditScreen(
     }
 
         GlasmioAlertDialog(
+            visible = showSyncWarning,
+            title = "Sync wallpaper to profile photo?",
+            message = "The contact's profile photo will be replaced with the upper 60% of the call wallpaper.",
+            onDismissRequest = { showSyncWarning = false },
+            buttons = listOf(
+                GlasmioAlertButtonSpec(
+                    label = "Cancel",
+                    onClick = { showSyncWarning = false },
+                    role = GlasmioAlertButtonRole.Cancel,
+                ),
+                GlasmioAlertButtonSpec(
+                    label = "Sync",
+                    onClick = {
+                        showSyncWarning = false
+                        syncWallpaperPhoto = true
+                        applySyncedProfile()
+                    },
+                    role = GlasmioAlertButtonRole.Default,
+                ),
+            ),
+        )
+
+        GlasmioAlertDialog(
             visible = showRemoveWallpaper,
             title = "Remove call wallpaper?",
             message = "This contact will use the default wallpaper.",
@@ -519,6 +668,8 @@ fun ContactEditScreen(
                         }
                         pendingWallpaperPhoto = null
                         hasWallpaper = false
+                        hasDefaultWallpaper = CallWallpaperStore.hasDefault(context)
+                        wallpaperVersion++
                         syncWallpaperPhoto = false
                         showRemoveWallpaper = false
                     },
@@ -547,10 +698,8 @@ fun ContactEditScreen(
                                 pendingWallpaperPhoto = bytes
                             }
                             hasWallpaper = true
-                            val profileBytes = cropProfileFromWallpaper(bytes)
-                            pendingPhoto = profileBytes
-                            pendingPreview = BitmapFactory.decodeByteArray(profileBytes, 0, profileBytes.size)?.asImageBitmap()
-                            removePhoto = false
+                            wallpaperVersion++
+                            applySyncedProfile(bytes)
                         } else if (cropForWallpaper) {
                             val id = contactId
                             if (id != null) {
@@ -560,6 +709,7 @@ fun ContactEditScreen(
                                 pendingWallpaperPhoto = bytes
                                 hasWallpaper = true
                             }
+                            wallpaperVersion++
                         } else {
                             pendingPhoto = bytes
                             pendingPreview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
@@ -654,22 +804,3 @@ private fun encodeContactPhoto(context: Context, uri: Uri): Pair<ByteArray, Imag
     bytes to bitmap.asImageBitmap()
 }.getOrNull()
 
-
-private fun cropProfileFromWallpaper(bytes: ByteArray): ByteArray {
-    val src = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
-    val w = src.width
-    val h = src.height
-    // Use upper 60% of the wallpaper image for profile, then center-square crop.
-    val topHeight = (h * 0.60f).toInt().coerceIn(1, h)
-    val region = android.graphics.Bitmap.createBitmap(src, 0, 0, w, topHeight)
-    val size = minOf(region.width, region.height)
-    val left = ((region.width - size) / 2).coerceAtLeast(0)
-    val top = ((region.height - size) / 2).coerceAtLeast(0)
-    val square = android.graphics.Bitmap.createBitmap(region, left, top, size, size)
-    val out = java.io.ByteArrayOutputStream()
-    square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
-    if (region !== square) region.recycle()
-    if (square !== src) square.recycle()
-    if (src !== region) src.recycle()
-    return out.toByteArray()
-}

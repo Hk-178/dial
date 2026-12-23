@@ -94,13 +94,44 @@ class NumberDirectory private constructor(appContext: Context) {
         _snapshot.value.entriesFor(numbers, countryIso)
 
     /**
-     * Reads past the paged call list so the info page can show the complete
-     * history for every number of a contact, not just the first page.
+     * Returns at most [limit] most recent calls across every number of a contact,
+     * reading the call log in small date-ordered pages so the info page never
+     * materialises a long history before composing its rows.
      */
-    suspend fun fullHistoryFor(
+    suspend fun recentHistoryFor(
         numbers: Collection<String>,
         countryIso: String = _snapshot.value.defaultCountryIso,
+        limit: Int = 5,
+        excludeIds: Set<Long> = emptySet(),
     ): List<CallLogEntry> = withContext(Dispatchers.IO) {
+        if (limit <= 0) return@withContext emptyList()
+        val cached = fullHistory
+        if (cached != null) {
+            return@withContext filterHistory(cached, numbers, countryIso, limit, excludeIds)
+        }
+        val matches = historyMatcher(numbers, countryIso) ?: return@withContext emptyList()
+        val found = ArrayList<CallLogEntry>(limit)
+        val seen = HashSet<Long>()
+        var offset = 0
+        while (found.size < limit && offset < HISTORY_LIMIT) {
+            val page = callLogRepository.query(HISTORY_PAGE_SIZE, offset)
+            if (page.isEmpty()) break
+            for (entry in page) {
+                if (entry.id !in excludeIds && seen.add(entry.id) && matches(entry)) {
+                    found.add(entry)
+                    if (found.size == limit) break
+                }
+            }
+            offset += page.size
+            if (page.size < HISTORY_PAGE_SIZE) break
+        }
+        found.sortedByDescending { it.date }
+    }
+
+    private fun historyMatcher(
+        numbers: Collection<String>,
+        countryIso: String = _snapshot.value.defaultCountryIso,
+    ): ((CallLogEntry) -> Boolean)? {
         val country = countryIso.ifBlank { _snapshot.value.defaultCountryIso }
         // Entries were keyed with the SIM that handled each call, so try every
         // country this device can have produced a number in.
@@ -112,15 +143,23 @@ class NumberDirectory private constructor(appContext: Context) {
             .flatMap { number -> countries.asSequence().map { phoneMatchKey(number, it) } }
             .filter { it.isNotEmpty() }
             .toSet()
-        if (keys.isEmpty()) return@withContext emptyList()
-        val all = fullHistory
-            ?: callLogRepository.queryRecent(HISTORY_LIMIT).also { fullHistory = it }
-        all.asSequence()
-            .filter { entry ->
-                entry.matchKey in keys || phoneMatchKey(entry.number, country) in keys
-            }
+        if (keys.isEmpty()) return null
+        return { entry -> entry.matchKey in keys || phoneMatchKey(entry.number, country) in keys }
+    }
+
+    private fun filterHistory(
+        all: List<CallLogEntry>,
+        numbers: Collection<String>,
+        countryIso: String,
+        limit: Int,
+        excludeIds: Set<Long>,
+    ): List<CallLogEntry> {
+        val matches = historyMatcher(numbers, countryIso) ?: return emptyList()
+        return all.asSequence()
+            .filter { it.id !in excludeIds && matches(it) }
             .distinctBy { it.id }
             .sortedByDescending { it.date }
+            .take(limit)
             .toList()
     }
 
@@ -153,6 +192,7 @@ class NumberDirectory private constructor(appContext: Context) {
 
     companion object {
         private const val HISTORY_LIMIT = 1000
+        private const val HISTORY_PAGE_SIZE = 100
 
         @Volatile
         private var instance: NumberDirectory? = null

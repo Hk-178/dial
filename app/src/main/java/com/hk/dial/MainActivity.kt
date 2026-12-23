@@ -23,6 +23,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         com.hk.dial.data.logs.CrashLogStore.install(this)
         super.onCreate(savedInstanceState)
+        // Trash is purged after 30 days: once on every app start and daily in between.
+        val app = applicationContext
+        kotlin.concurrent.thread(name = "trash-purge") {
+            com.hk.dial.data.contacts.ContactTrashStore.purge(app)
+        }
+        com.hk.dial.data.contacts.ContactTrashWorker.schedule(app)
         openRecentsRequest.value =
             intent?.getBooleanExtra(CallNotifications.EXTRA_OPEN_RECENTS, false) == true
         handleCallIntent(intent)
@@ -75,11 +81,16 @@ class MainActivity : ComponentActivity() {
             CallNotifications.ACTION_ANSWER -> {
                 val id = intent.getLongExtra(CallNotifications.EXTRA_CALL_ID, -1L)
                 val call = CallRegistry.callById(id)
-                if (call != null) {
-                    Log.i(TAG, "Answering call $id from notification")
-                    CallRegistry.answer(call.call)
+                if (call != null && CallRegistry.answer(call.call)) {
+                    Log.i(TAG, "Answered call $id from notification")
                 } else {
-                    Log.w(TAG, "Answer action for unknown call $id")
+                    // The registry may not know the call (fresh process); Telecom
+                    // can still answer the ringing call because Dial is the dialer.
+                    Log.w(TAG, "Answer action for call $id did not reach it; asking Telecom")
+                    runCatching {
+                        (getSystemService(android.content.Context.TELECOM_SERVICE) as? android.telecom.TelecomManager)
+                            ?.acceptRingingCall()
+                    }.onFailure { Log.e(TAG, "acceptRingingCall failed", it) }
                 }
             }
             else -> {

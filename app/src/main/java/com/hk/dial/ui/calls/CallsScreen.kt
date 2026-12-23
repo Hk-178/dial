@@ -145,6 +145,7 @@ fun CallsScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var showRecordings by rememberSaveable { mutableStateOf(false) }
+    var showTrash by rememberSaveable { mutableStateOf(false) }
     val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             showRecordings = true
@@ -153,6 +154,7 @@ fun CallsScreen(
         }
     }
     BackHandler(enabled = showRecordings) { showRecordings = false }
+    BackHandler(enabled = showTrash) { showTrash = false }
 
     LaunchedEffect(state.selectionMode, state.selectedIds.size) {
         onSelectionChanged(
@@ -202,7 +204,7 @@ fun CallsScreen(
                             GlasmioMenu(
                                 expanded = menuOpen,
                                 onExpandedChange = { menuOpen = it },
-                                itemCount = 4,
+                                itemCount = 5,
                                 anchor = { open ->
                                     GlasmioIconButton(onClick = open) {
                                         SfIcon("ellipsis", contentDescription = "More options", size = 18.dp)
@@ -223,6 +225,7 @@ fun CallsScreen(
                                     },
                                     systemName = "mic.fill",
                                 )
+                                GlasmioMenuItem("Trash", { close(); showTrash = true }, systemName = "trash")
                                 GlasmioMenuItem("Delete call history", { close(); /* V4b */ }, systemName = "trash", destructive = true)
                                 GlasmioMenuItem("Settings", { close(); onOpenSettings() }, systemName = "gearshape")
                             }
@@ -327,6 +330,13 @@ fun CallsScreen(
             exit = slideOutHorizontally { it } + fadeOut(tween(200)),
         ) {
             RecordingsPage(onClose = { showRecordings = false })
+        }
+        AnimatedVisibility(
+            visible = showTrash,
+            enter = slideInHorizontally { it } + fadeIn(tween(240)),
+            exit = slideOutHorizontally { it } + fadeOut(tween(200)),
+        ) {
+            com.hk.dial.ui.detail.TrashScreen(onClose = { showTrash = false })
         }
     }
 }

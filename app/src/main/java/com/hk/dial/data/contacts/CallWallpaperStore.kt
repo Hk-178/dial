@@ -57,4 +57,23 @@ object CallWallpaperStore {
             if (synced) { f.parentFile?.mkdirs(); f.writeText("1") } else f.delete()
         }
     }
+
+    /** Profile circle image derived from the upper 60% of the current call wallpaper. */
+    fun profileFromWallpaper(bytes: ByteArray): ByteArray {
+        val src = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
+        val w = src.width
+        val h = src.height
+        val topHeight = (h * 0.60f).toInt().coerceIn(1, h)
+        val region = android.graphics.Bitmap.createBitmap(src, 0, 0, w, topHeight)
+        val size = minOf(region.width, region.height)
+        val left = ((region.width - size) / 2).coerceAtLeast(0)
+        val top = ((region.height - size) / 2).coerceAtLeast(0)
+        val square = android.graphics.Bitmap.createBitmap(region, left, top, size, size)
+        val out = java.io.ByteArrayOutputStream()
+        square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+        if (region !== square) region.recycle()
+        if (square !== src) square.recycle()
+        if (src !== region) src.recycle()
+        return out.toByteArray()
+    }
 }

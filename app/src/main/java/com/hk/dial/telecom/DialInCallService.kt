@@ -76,14 +76,19 @@ class DialInCallService : InCallService() {
                 fallbackPhotoUri = details?.contactPhotoUri?.toString(),
             ).name
 
-        val useOverlay = interactive && !locked && canOverlay && !com.hk.dial.AppVisibility.resumed
+        // While Dial's own call screen is visible it already shows the incoming
+        // call, so neither the overlay banner nor a heads-up should interrupt.
+        // A locked phone keeps the full-screen incoming UI.
+        val callScreenVisible = com.hk.dial.AppVisibility.resumed && !locked
+        val useOverlay = interactive && !locked && canOverlay && !callScreenVisible
         Log.i(
             TAG,
             "Incoming UI: overlay=$useOverlay (interactive=$interactive locked=$locked " +
-                "canOverlay=$canOverlay appVisible=${com.hk.dial.AppVisibility.resumed})",
+                "canOverlay=$canOverlay appVisible=$callScreenVisible)",
         )
-        // With the overlay showing there is no need for a duplicate full-screen banner.
-        CallNotifications.incomingFullScreenIntent = !useOverlay
+        // With the overlay showing, or the call screen already visible, there is
+        // no need for a duplicate full-screen / heads-up banner.
+        CallNotifications.incomingFullScreenIntent = !useOverlay && !callScreenVisible
         if (useOverlay) {
             IncomingCallOverlay.show(this, number, name)
         } else {

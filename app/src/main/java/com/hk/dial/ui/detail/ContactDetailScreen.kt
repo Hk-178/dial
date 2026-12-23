@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.hk.dial.data.calllog.CallLogEntry
+import com.hk.dial.data.contacts.ContactTrashStore
 import com.hk.dial.data.contacts.ContactWriter
 import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.data.directory.NumberDirectory
@@ -165,10 +166,20 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
     fun deleteContact() {
         val id = resolvedId ?: return
         scope.launch {
+            // Keep the whole contact in Trash first; nothing is deleted if the backup fails.
+            val trashId = withContext(Dispatchers.IO) { ContactTrashStore.trash(context, id) }
+            if (trashId == null) {
+                android.widget.Toast.makeText(context, "Could not back up contact; nothing was deleted", android.widget.Toast.LENGTH_LONG).show()
+                return@launch
+            }
             val deleted = withContext(Dispatchers.IO) { ContactWriter(context).deleteContact(id) }
             if (deleted) {
                 com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
                 onBack()
+            } else {
+                // The contact survived, so drop the copy to avoid a duplicate in Trash.
+                withContext(Dispatchers.IO) { ContactTrashStore.deleteForever(context, trashId) }
+                android.widget.Toast.makeText(context, "Could not delete contact", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -185,16 +196,25 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
         }
     }
 
-    // Full history for every number of the contact, not just the tapped one.
+    // Only the Recents call-details page shows call history: the five most
+    // recent calls across every number of the contact, including the tapped
+    // call. The limit is applied while reading the call log on IO, before any
+    // rows are composed on the main thread.
     LaunchedEffect(args.call, displayNumbers, countryIso, directory.entries) {
-        if (displayNumbers.isEmpty()) {
+        val tapped = args.call
+        if (tapped == null || displayNumbers.isEmpty()) {
             callHistory = emptyList()
             return@LaunchedEffect
         }
-        val excluded = args.call?.entryIds.orEmpty().toSet()
         callHistory = withContext(Dispatchers.IO) {
-            NumberDirectory.get(context).fullHistoryFor(displayNumbers, countryIso)
-        }.filter { it.id !in excluded }
+            NumberDirectory.get(context).recentHistoryFor(
+                numbers = displayNumbers,
+                countryIso = countryIso,
+                // The tapped call occupies one of the five rows.
+                limit = 4,
+                excludeIds = tapped.entryIds.toSet(),
+            )
+        }
     }
 
     fun copyNumber(number: String) {

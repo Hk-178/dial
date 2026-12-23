@@ -5,4 +5,7 @@
 -keep class io.github.neoruaa.glasmio.** { *; }
 -keep class com.hk.dial.data.** { *; }
 -keep class com.hk.dial.ui.** { *; }
+# WorkManager's Room database is instantiated by reflection.
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.work.WorkManagerInitializer { *; }
 -dontwarn java.lang.invoke.StringConcatFactory

@@ -277,12 +277,14 @@ object CallNotifications {
         val speaker = actionIntent(context, ACTION_SPEAKER, call.id)
         val muted = CallRegistry.muted
         val speakerOn = CallRegistry.audioRoute == CallAudioState.ROUTE_SPEAKER
-        val caller = person(context, call)
+        val isConference = call.isConference
+        val caller = if (isConference) conferencePerson(context, call) else person(context, call)
+        val contentText = if (isConference) conferenceParticipantsText(context, call) else call.number
 
         val builder = Notification.Builder(context, CHANNEL_ID_ONGOING)
             .setSmallIcon(R.drawable.ic_call_notification)
             .setContentTitle(caller.name)
-            .setContentText(call.number)
+            .setContentText(contentText)
             .setStyle(Notification.CallStyle.forOngoingCall(caller, hangup))
             .addPerson(caller)
             .setCategory(Notification.CATEGORY_CALL)
@@ -533,6 +535,26 @@ object CallNotifications {
         val icon = personIcon(context, identity.photoUri)
         if (icon != null) builder.setIcon(icon)
         return builder.build()
+    }
+
+    /** Conference calls get their own live-alert identity instead of a blank number. */
+    private fun conferencePerson(context: Context, call: TelecomCall): Person =
+        Person.Builder()
+            .setKey("conference:${call.id}")
+            .setName("Conference call")
+            .setIcon(Icon.createWithResource(context, R.drawable.ic_person_notification))
+            .setImportant(true)
+            .build()
+
+    private fun conferenceParticipantsText(context: Context, call: TelecomCall): String {
+        val children = CallRegistry.conferenceChildren(call)
+        if (children.isEmpty()) return "${call.name ?: "Conference"}"
+        val directory = NumberDirectory.get(context).snapshot.value
+        val names = children.map { child ->
+            directory.identityFor(child.number, child.countryIso, fallbackName = child.name).name
+                ?: child.number.ifBlank { "Unknown" }
+        }
+        return names.distinct().joinToString(", ")
     }
 
     private fun personIcon(context: Context, photoUri: String?): Icon? {
