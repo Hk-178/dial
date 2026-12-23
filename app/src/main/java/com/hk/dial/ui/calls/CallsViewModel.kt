@@ -129,6 +129,14 @@ class CallsViewModel(context: Context) {
         }
     }
 
+    /** Deletes the whole call log, then clears any selection. */
+    fun deleteAllHistory() {
+        scope.launch {
+            repository.deleteAll()
+            clearSelection()
+        }
+    }
+
     fun visibleGroups(): List<CallGroup> {
         val q = state.query.trim()
         return state.groups.asSequence()

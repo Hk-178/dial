@@ -144,6 +144,7 @@ fun CallsScreen(
 
     var menuOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showDeleteAllConfirm by rememberSaveable { mutableStateOf(false) }
     var showRecordings by rememberSaveable { mutableStateOf(false) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
     var showBlocked by rememberSaveable { mutableStateOf(false) }
@@ -229,7 +230,7 @@ fun CallsScreen(
                                 )
                                 GlasmioMenuItem("Blocked numbers", { close(); showBlocked = true }, systemName = "hand.raised")
                                 GlasmioMenuItem("Trash", { close(); showTrash = true }, systemName = "trash")
-                                GlasmioMenuItem("Delete call history", { close(); /* V4b */ }, systemName = "trash", destructive = true)
+                                GlasmioMenuItem("Delete call history", { close(); showDeleteAllConfirm = true }, systemName = "trash", destructive = true)
                                 GlasmioMenuItem("Settings", { close(); onOpenSettings() }, systemName = "gearshape")
                             }
                         }
@@ -303,6 +304,29 @@ fun CallsScreen(
                         }
                     }
                 }
+
+                GlasmioAlertDialog(
+                    visible = showDeleteAllConfirm,
+                    title = "Delete call history?",
+                    message = "Every call log entry will be deleted. This cannot be undone.",
+                    onDismissRequest = { showDeleteAllConfirm = false },
+                    buttons = listOf(
+                        GlasmioAlertButtonSpec(
+                            "Cancel",
+                            onClick = { showDeleteAllConfirm = false },
+                            role = GlasmioAlertButtonRole.Cancel,
+                        ),
+                        GlasmioAlertButtonSpec(
+                            "Delete",
+                            onClick = {
+                                showDeleteAllConfirm = false
+                                viewModel.deleteAllHistory()
+                                com.hk.dial.telecom.CallNotifications.clearMissed(context)
+                            },
+                            role = GlasmioAlertButtonRole.Destructive,
+                        ),
+                    ),
+                )
 
                 GlasmioAlertDialog(
                     visible = showDeleteConfirm,

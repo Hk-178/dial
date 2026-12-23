@@ -235,6 +235,15 @@ class CallLogRepository private constructor(appContext: Context) {
         return entries
     }
 
+    /** Removes every call log entry; returns how many rows were deleted. */
+    suspend fun deleteAll(): Int = withContext(Dispatchers.IO) {
+        val deleted = runCatching {
+            resolver.delete(CallLog.Calls.CONTENT_URI, null, null)
+        }.getOrDefault(0)
+        if (deleted > 0) requestRefresh()
+        deleted
+    }
+
     suspend fun deleteByIds(ids: List<Long>): Int = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext 0
         val placeholders = ids.joinToString(",") { "?" }
