@@ -4,13 +4,16 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.hk.dial.data.contacts.ContactsRepository
+import com.hk.dial.data.directory.NumberDirectory
+import com.hk.dial.util.phoneCountryIso
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -22,7 +25,7 @@ data class KeypadUiState(
 
 class KeypadViewModel(context: Context) {
     private val appContext = context.applicationContext
-    private val contactsRepository = ContactsRepository.get(appContext)
+    private val directory = NumberDirectory.get(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var index: T9Index? = null
     private var searchJob: Job? = null
@@ -34,12 +37,13 @@ class KeypadViewModel(context: Context) {
     fun start() {
         if (observeJob != null) return
         observeJob = scope.launch {
-            contactsRepository.contacts.collectLatest { contacts ->
-                index = withContext(Dispatchers.Default) { T9Index(contacts) }
+            directory.snapshot.map { it.contacts }.distinctUntilChanged().collectLatest { contacts ->
+                index = withContext(Dispatchers.Default) {
+                    T9Index(contacts, phoneCountryIso(appContext))
+                }
                 state = state.copy(contactsReady = true, matches = withContext(Dispatchers.Default) { currentMatches(state.number) })
             }
         }
-        contactsRepository.requestRefresh()
     }
 
     fun appendDigit(digit: String) {

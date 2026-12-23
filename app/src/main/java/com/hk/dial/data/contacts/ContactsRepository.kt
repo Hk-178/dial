@@ -6,7 +6,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
-import com.hk.dial.util.normalizePhoneNumber
+import com.hk.dial.util.phoneCountryIso
+import com.hk.dial.util.sameNumber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,10 +68,10 @@ class ContactsRepository private constructor(appContext: Context) {
     fun getById(id: Long): Contact? = _contacts.value.firstOrNull { it.id == id }
 
     fun findByNumber(number: String): Contact? {
-        val normalized = normalizePhoneNumber(number)
-        if (normalized.isBlank()) return null
+        if (number.isBlank()) return null
+        val country = phoneCountryIso(context)
         return _contacts.value.firstOrNull { contact ->
-            contact.numbers.any { normalizePhoneNumber(it) == normalized }
+            contact.numbers.any { sameNumber(it, number, country) }
         }
     }
 
@@ -133,6 +134,7 @@ class ContactsRepository private constructor(appContext: Context) {
 
     private fun loadPhoneNumbers(): Map<Long, List<String>> {
         val map = linkedMapOf<Long, MutableList<String>>()
+        val country = phoneCountryIso(context)
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.NUMBER,
@@ -153,7 +155,7 @@ class ContactsRepository private constructor(appContext: Context) {
                     val clean = number.trim()
                     if (clean.isEmpty()) continue
                     val list = map.getOrPut(id) { mutableListOf() }
-                    if (list.none { normalizePhoneNumber(it) == normalizePhoneNumber(clean) }) list += clean
+                    if (list.none { sameNumber(it, clean, country) }) list += clean
                 }
             }
         }

@@ -1,11 +1,14 @@
 package com.hk.dial.telecom
 
+import android.bluetooth.BluetoothDevice
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.DisconnectCause
 import android.telecom.InCallService
+import android.telecom.PhoneAccountHandle
 import android.telecom.VideoProfile
 import android.util.Log
+import com.hk.dial.util.phoneCountryIso
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +24,14 @@ data class TelecomCall(
     val incoming: Boolean,
     val creationTime: Long,
     val connectedAt: Long?,
+    /** Country of the SIM that handled the call, used to interpret [number]. */
+    val countryIso: String = "",
+    /** Whether the call is carried over Wi-Fi (shows the VoWiFi badge). */
+    val isWifi: Boolean = false,
+    /** Whether Telecom reports this call as a conference (the parent). */
+    val isConference: Boolean = false,
+    val parentId: Long? = null,
+    val childIds: List<Long> = emptyList(),
 )
 
 /**
@@ -38,6 +49,12 @@ object CallRegistry {
         private set
     var audioRoute by mutableStateOf(CallAudioState.ROUTE_EARPIECE)
         private set
+    var supportedRoutes by mutableStateOf(0)
+        private set
+    var bluetoothDevices by mutableStateOf<List<BluetoothDevice>>(emptyList())
+        private set
+    var activeBluetoothDevice by mutableStateOf<BluetoothDevice?>(null)
+        private set
 
     private val callbacks = mutableMapOf<Call, Call.Callback>()
     private val callIds = mutableMapOf<Call, Long>()
@@ -46,6 +63,7 @@ object CallRegistry {
     private val answeredCalls = mutableSetOf<Call>()
     private val missedNotified = mutableSetOf<Call>()
     private val connectTimes = mutableMapOf<Call, Long>()
+    private val countryByAccount = mutableMapOf<PhoneAccountHandle?, String>()
 
     fun attach(service: InCallService) {
         this.service = service
@@ -65,6 +83,10 @@ object CallRegistry {
         calls = emptyList()
         callIds.clear()
         connectTimes.clear()
+        countryByAccount.clear()
+        supportedRoutes = 0
+        bluetoothDevices = emptyList()
+        activeBluetoothDevice = null
         seenRinging.clear()
         answeredCalls.clear()
         missedNotified.clear()
@@ -115,6 +137,9 @@ object CallRegistry {
         if (state == null) return
         muted = state.isMuted
         audioRoute = state.route
+        supportedRoutes = state.supportedRouteMask
+        bluetoothDevices = runCatching { state.supportedBluetoothDevices.toList() }.getOrDefault(emptyList())
+        activeBluetoothDevice = runCatching { state.activeBluetoothDevice }.getOrNull()
         refreshUi()
     }
 
@@ -131,11 +156,24 @@ object CallRegistry {
     }
 
     fun setSpeaker(enabled: Boolean) {
+        setAudioRoute(if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE)
+    }
+
+    fun setAudioRoute(route: Int) {
         val svc = service ?: return
         try {
-            svc.setAudioRoute(if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE)
+            svc.setAudioRoute(route)
         } catch (t: Throwable) {
-            Log.e(TAG, "setAudioRoute failed", t)
+            Log.e(TAG, "setAudioRoute($route) failed", t)
+        }
+    }
+
+    fun requestBluetooth(device: BluetoothDevice) {
+        val svc = service ?: return
+        try {
+            svc.requestBluetoothAudio(device)
+        } catch (t: Throwable) {
+            Log.e(TAG, "requestBluetoothAudio failed", t)
         }
     }
 
@@ -162,6 +200,14 @@ object CallRegistry {
             call.disconnect()
         } catch (t: Throwable) {
             Log.e(TAG, "disconnect failed", t)
+        }
+    }
+
+    fun selectPhoneAccount(call: TelecomCall, account: PhoneAccountHandle) {
+        try {
+            call.call.phoneAccountSelected(account, false)
+        } catch (t: Throwable) {
+            Log.e(TAG, "phoneAccountSelected failed", t)
         }
     }
 
@@ -197,6 +243,80 @@ object CallRegistry {
         }
     }
 
+    /** The call the in-call surface should show: ringing, dialing, active, then held. */
+    fun displayedCall(): TelecomCall? =
+        calls.filter { it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING }
+            .minWithOrNull(
+                compareBy<TelecomCall> { displayPriority(it) }
+                    .thenBy { if (it.isConference) 0 else if (it.parentId != null) 2 else 1 }
+                    .thenBy { it.creationTime },
+            )
+
+    private fun displayPriority(call: TelecomCall): Int = when {
+        call.state == Call.STATE_RINGING -> 0
+        call.state == Call.STATE_DIALING ||
+            call.state == Call.STATE_CONNECTING ||
+            call.state == Call.STATE_SELECT_PHONE_ACCOUNT -> 1
+        call.state == Call.STATE_ACTIVE -> 2
+        call.state == Call.STATE_HOLDING -> 3
+        else -> 4
+    }
+
+    /** Merge is only offered once the second call is answered and Telecom allows it. */
+    fun canMerge(first: TelecomCall, second: TelecomCall): Boolean {
+        val firstAnswered = first.state == Call.STATE_ACTIVE || first.state == Call.STATE_HOLDING
+        val secondAnswered = second.state == Call.STATE_ACTIVE || second.state == Call.STATE_HOLDING
+        if (!firstAnswered || !secondAnswered) return false
+        if (first.state != Call.STATE_ACTIVE && second.state != Call.STATE_ACTIVE) return false
+        if (second.connectedAt == null) return false
+        val conferenceable = runCatching { first.call.conferenceableCalls }.getOrNull().orEmpty()
+        if (conferenceable.any { it === second.call }) return true
+        return first.call.details?.can(Call.Details.CAPABILITY_MERGE_CONFERENCE) == true
+    }
+
+    fun conferenceChildren(call: TelecomCall): List<TelecomCall> {
+        val children = runCatching { call.call.children }.getOrNull().orEmpty()
+        return children.mapNotNull { child -> calls.firstOrNull { it.call === child } }
+            .sortedBy { it.creationTime }
+    }
+
+    fun canDropFromConference(call: TelecomCall): Boolean =
+        call.call.details?.can(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE) == true
+
+    fun canSeparateFromConference(call: TelecomCall): Boolean =
+        call.call.details?.can(Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE) == true
+
+    fun dropFromConference(call: TelecomCall) = end(call.call)
+
+    fun separateFromConference(call: TelecomCall) {
+        try {
+            call.call.splitFromConference()
+        } catch (t: Throwable) {
+            Log.e(TAG, "splitFromConference failed", t)
+        }
+    }
+
+    fun mergeConference(call: TelecomCall) {
+        try {
+            call.call.mergeConference()
+        } catch (t: Throwable) {
+            Log.e(TAG, "mergeConference failed", t)
+        }
+    }
+
+    fun swapConference(call: TelecomCall) {
+        try {
+            call.call.swapConference()
+        } catch (t: Throwable) {
+            Log.e(TAG, "swapConference failed", t)
+        }
+    }
+
+    private fun countryFor(account: PhoneAccountHandle?): String {
+        val context = service?.applicationContext ?: return ""
+        return countryByAccount.getOrPut(account) { phoneCountryIso(context, account) }
+    }
+
     private fun update(call: Call) {
         val details = call.details
         if (details == null) {
@@ -208,13 +328,12 @@ object CallRegistry {
         val state = call.state
         val connectedAt = when {
             connectTimes.containsKey(call) -> connectTimes[call]
-            state == Call.STATE_ACTIVE -> {
-                val time = if (details.connectTimeMillis > 0) details.connectTimeMillis else System.currentTimeMillis()
-                connectTimes[call] = time
-                time
-            }
+            details.connectTimeMillis > 0 -> details.connectTimeMillis.also { connectTimes[call] = it }
+            state == Call.STATE_ACTIVE -> System.currentTimeMillis().also { connectTimes[call] = it }
             else -> null
         }
+        val parent = runCatching { call.parent }.getOrNull()
+        val children = runCatching { call.children }.getOrNull().orEmpty()
         val snapshot = TelecomCall(
             id = id,
             call = call,
@@ -226,6 +345,11 @@ object CallRegistry {
             incoming = details.callDirection == Call.Details.DIRECTION_INCOMING,
             creationTime = details.creationTimeMillis,
             connectedAt = connectedAt,
+            countryIso = countryFor(details.accountHandle),
+            isWifi = details.hasProperty(Call.Details.PROPERTY_WIFI),
+            isConference = details.hasProperty(Call.Details.PROPERTY_CONFERENCE),
+            parentId = parent?.let { callIds.getOrPut(it) { nextCallId++ } },
+            childIds = children.map { callIds.getOrPut(it) { nextCallId++ } },
         )
         calls = (calls.filter { it.call !== call } + snapshot).sortedBy { it.creationTime }
         if (snapshot.incoming && state == Call.STATE_RINGING) seenRinging += call

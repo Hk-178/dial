@@ -18,14 +18,17 @@ import com.hk.dial.ui.scale.rememberUiScale
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 
 @Composable
-fun DialApp(openRecentsRequest: MutableState<Boolean>? = null) {
+fun DialApp(
+    openRecentsRequest: MutableState<Boolean>? = null,
+    keypadNumberRequest: MutableState<String?>? = null,
+) {
     DialTheme {
         val context = LocalContext.current
         LaunchedEffect(Unit) { PerfMode.load(context) }
         CompositionLocalProvider(LocalUiScale provides rememberUiScale()) {
             val permissions = rememberDialPermissions()
             if (permissions.allGranted) {
-                RootShell(openRecentsRequest)
+                RootShell(openRecentsRequest, keypadNumberRequest)
             } else {
                 GlasmioBackdropHost(
                     sampledColor = Color.Black,

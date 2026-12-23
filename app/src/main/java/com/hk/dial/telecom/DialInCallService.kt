@@ -6,6 +6,8 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.util.Log
 import com.hk.dial.MainActivity
+import com.hk.dial.data.directory.NumberDirectory
+import com.hk.dial.data.directory.identityFor
 
 /**
  * Dialer-role in-call service. Telecom binds this while Dial is the default dialer;
@@ -64,8 +66,15 @@ class DialInCallService : InCallService() {
         val canOverlay = IncomingCallOverlay.canShow(this)
         val details = call.details
         val number = details?.handle?.schemeSpecificPart.orEmpty()
-        val name = details?.contactDisplayName?.toString()?.takeIf { it.isNotBlank() }
-            ?: details?.callerDisplayName?.takeIf { it.isNotBlank() }
+        val country = com.hk.dial.util.phoneCountryIso(this, details?.accountHandle)
+        val name = NumberDirectory.get(this).snapshot.value
+            .identityFor(
+                number = number,
+                countryIso = country,
+                fallbackName = details?.contactDisplayName?.toString()?.takeIf { it.isNotBlank() }
+                    ?: details?.callerDisplayName?.takeIf { it.isNotBlank() },
+                fallbackPhotoUri = details?.contactPhotoUri?.toString(),
+            ).name
 
         val useOverlay = interactive && !locked && canOverlay && !com.hk.dial.AppVisibility.resumed
         Log.i(

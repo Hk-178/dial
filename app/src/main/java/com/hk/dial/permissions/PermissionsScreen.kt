@@ -1,8 +1,12 @@
 package com.hk.dial.permissions
 
 import android.app.role.RoleManager
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -10,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,8 +43,12 @@ import com.hk.dial.telecom.CallNotifications
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 
 @Composable
 fun PermissionsScreen(state: DialPermissionsState) {
@@ -49,16 +58,31 @@ fun PermissionsScreen(state: DialPermissionsState) {
     var isDefaultDialer by remember { mutableStateOf(runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)) }
     var requestPermissionsAfterRole by remember { mutableStateOf(false) }
     var resumeTick by remember { mutableStateOf(0) }
+    var showFullScreenPrompt by remember { mutableStateOf(false) }
+    var fullScreenPrompted by remember { mutableStateOf(false) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         resumeTick++
     }
+    val overlayGranted = remember(resumeTick) { Settings.canDrawOverlays(context) }
+    val fullScreenGranted = remember(resumeTick) { CallNotifications.canUseFullScreenIntent(context) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefaultDialer = runCatching { roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true }.getOrDefault(false)
         if (requestPermissionsAfterRole) {
             requestPermissionsAfterRole = false
             state.request()
         }
+        // Once Dial is the dialer, ask for full-screen alerts (and explain a greyed-out toggle).
+        if (isDefaultDialer && !CallNotifications.canUseFullScreenIntent(context)) {
+            showFullScreenPrompt = true
+        }
     }
+    LaunchedEffect(isDefaultDialer, resumeTick) {
+        if (isDefaultDialer && !fullScreenGranted && !fullScreenPrompted) {
+            fullScreenPrompted = true
+            showFullScreenPrompt = true
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -146,7 +170,6 @@ fun PermissionsScreen(state: DialPermissionsState) {
                         },
                     )
                 }
-                val overlayGranted = remember(resumeTick) { android.provider.Settings.canDrawOverlays(context) }
                 GlasmioListRow(
                     title = "Display over other apps",
                     subtitle = "Show incoming call banner while you use your phone.",
@@ -155,35 +178,64 @@ fun PermissionsScreen(state: DialPermissionsState) {
                     trailing = {
                         SfIcon(
                             if (overlayGranted) "checkmark.circle.fill" else "circle",
-                            contentDescription = if (overlayGranted) "Granted" else "Not granted",
+                            contentDescription = if (overlayGranted) "On" else "Off",
                             size = 20.dp,
                             tint = if (overlayGranted) DialGreen else colors.tertiaryContent,
                         )
                     },
                     onClick = if (overlayGranted) null else ({
                         runCatching {
-                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
                         }
                     }),
                 )
-                val fullScreenGranted = remember(resumeTick) { CallNotifications.canUseFullScreenIntent(context) }
+                // Always shown with an explicit On/Off switch, even when already granted.
                 GlasmioListRow(
                     title = "Full-screen call alerts",
-                    subtitle = "Show incoming calls over the lock screen.",
+                    subtitle = if (fullScreenGranted) {
+                        "On · Incoming calls can appear over the lock screen."
+                    } else {
+                        "Off · Allow incoming calls to appear over the lock screen."
+                    },
                     systemName = "bell.badge",
                     showTopSeparator = true,
                     trailing = {
-                        SfIcon(
-                            if (fullScreenGranted) "checkmark.circle.fill" else "circle",
-                            contentDescription = if (fullScreenGranted) "Granted" else "Not granted",
-                            size = 20.dp,
-                            tint = if (fullScreenGranted) DialGreen else colors.tertiaryContent,
+                        GlasmioSwitch(
+                            checked = fullScreenGranted,
+                            onCheckedChange = {
+                                showFullScreenPrompt = false
+                                CallNotifications.openFullScreenIntentSettings(context)
+                            },
                         )
                     },
-                    onClick = if (fullScreenGranted) null else ({
+                    onClick = {
+                        showFullScreenPrompt = false
                         CallNotifications.openFullScreenIntentSettings(context)
-                    }),
+                    },
                 )
+                if (!fullScreenGranted) {
+                    GlasmioListRow(
+                        title = "Toggle greyed out?",
+                        subtitle = "Open App info, tap ⋮ and choose “Allow restricted settings”, then try again.",
+                        systemName = "info.circle",
+                        showTopSeparator = true,
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null),
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
 
@@ -218,5 +270,28 @@ fun PermissionsScreen(state: DialPermissionsState) {
             style = IosTypography.body,
         )
         Spacer(Modifier.height(8.dp))
+    }
+
+    GlasmioAlertDialog(
+        visible = showFullScreenPrompt,
+        title = "Full-screen call alerts",
+        message = "Dial is your default dialer now. Allow full-screen alerts so incoming calls appear over the lock screen. If the toggle is greyed out, open App info, tap ⋮ and choose “Allow restricted settings”.",
+        onDismissRequest = { showFullScreenPrompt = false },
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                "Not now",
+                onClick = { showFullScreenPrompt = false },
+                role = GlasmioAlertButtonRole.Cancel,
+            ),
+            GlasmioAlertButtonSpec(
+                "Open settings",
+                onClick = {
+                    showFullScreenPrompt = false
+                    CallNotifications.openFullScreenIntentSettings(context)
+                },
+                role = GlasmioAlertButtonRole.Default,
+            ),
+        ),
+    )
     }
 }

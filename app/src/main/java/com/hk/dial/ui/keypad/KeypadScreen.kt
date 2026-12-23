@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -77,6 +76,7 @@ import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.calls.DockClearance
 import com.hk.dial.ui.calls.LastDialed
 import com.hk.dial.ui.components.ContactAvatar
+import com.hk.dial.ui.components.DialTonePlayer
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import androidx.lifecycle.Lifecycle
@@ -94,7 +94,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 private data class KeyDef(val digit: String, val letters: String = "")
 
@@ -118,6 +117,8 @@ private val SuggestionAreaHeightBase = 132.dp
 fun KeypadScreen(
     onOpenContactsSearch: (String) -> Unit = {},
     onAddContact: (String) -> Unit = {},
+    prefillNumber: String? = null,
+    onPrefillConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -125,24 +126,16 @@ fun KeypadScreen(
     val keypadTonesEnabled = remember { prefs.getBoolean("keypad_tones", true) }
     val hapticsEnabled = remember { prefs.getBoolean("haptics", true) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
-    val tone = remember {
-        val ringerMode = audioManager?.ringerMode
-        val dtmfVol = audioManager?.getStreamVolume(AudioManager.STREAM_DTMF)
-        val dtmfMax = audioManager?.getStreamMaxVolume(AudioManager.STREAM_DTMF)
-        val sysVol = audioManager?.getStreamVolume(AudioManager.STREAM_SYSTEM)
-        val sysMax = audioManager?.getStreamMaxVolume(AudioManager.STREAM_SYSTEM)
-        val result = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }
-        android.util.Log.i(
-            "DialKeypadTone",
-            "ToneGenerator create ok=${result.isSuccess} stream=STREAM_MUSIC ringerMode=$ringerMode dtmf=$dtmfVol/$dtmfMax system=$sysVol/$sysMax",
-            result.exceptionOrNull(),
-        )
-        result.getOrNull()
-    }
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { runCatching { tone?.release() } } }
     val scope = rememberCoroutineScope()
     val viewModel = remember { KeypadViewModel(context) }
     LaunchedEffect(Unit) { viewModel.start() }
+    // tel: intents prefill the number but never place the call.
+    LaunchedEffect(prefillNumber) {
+        if (!prefillNumber.isNullOrBlank()) {
+            viewModel.setNumber(prefillNumber)
+            onPrefillConsumed()
+        }
+    }
     val state = viewModel.state
     var pendingNumber by remember { mutableStateOf<String?>(null) }
     // Plain-text selection state: no input chrome, just a highlight plus actions.
@@ -164,11 +157,10 @@ fun KeypadScreen(
             android.util.Log.i("DialKeypadTone", "skip tone: ringerMode=$ringerMode dtmf=$dtmfVol system=$sysVol")
             return
         }
-        val started = runCatching { tone?.startTone(dtmfTone(ch), 120) ?: false }
+        val started = DialTonePlayer.start(ch, 120)
         android.util.Log.i(
             "DialKeypadTone",
-            "startTone digit=$ch started=${started.getOrDefault(false)} ringerMode=$ringerMode dtmf=$dtmfVol system=$sysVol",
-            started.exceptionOrNull(),
+            "startTone digit=$ch started=$started ringerMode=$ringerMode dtmf=$dtmfVol system=$sysVol",
         )
     }
 
@@ -325,7 +317,7 @@ fun KeypadScreen(
                                         "0" -> ({
                                             selecting = false
                                             if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            if (keypadTonesEnabled) runCatching { tone?.startTone(ToneGenerator.TONE_DTMF_0, 90) }
+                                            if (keypadTonesEnabled) DialTonePlayer.start('0', 90)
                                             viewModel.appendDigit("+")
                                         })
                                         else -> null
@@ -524,7 +516,9 @@ private fun NumberDisplay(
     onLongPress: () -> Unit,
 ) {
     val uiScale = LocalUiScale.current
-    val display = formatDialNumber(number)
+    val context = LocalContext.current
+    val country = remember(context) { com.hk.dial.util.phoneCountryIso(context) }
+    val display = remember(number, country) { com.hk.dial.util.formatPhoneNumber(number, country) }
     val fontSize = when {
         display.length <= 10 -> uiScale.sp(38.sp, min = 30.sp, max = 44.sp)
         display.length <= 14 -> uiScale.sp(32.sp, min = 26.sp, max = 38.sp)
@@ -730,12 +724,6 @@ private fun SuggestionCard(
     }
 }
 
-private fun formatDialNumber(raw: String): String {
-    val country = Locale.getDefault().country.ifBlank { "US" }
-    val formatted = runCatching { android.telephony.PhoneNumberUtils.formatNumber(raw, country) }.getOrNull()
-    return formatted?.takeIf { it.isNotBlank() } ?: raw
-}
-
 private fun readClipboardDigits(context: Context): String = runCatching {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching ""
     val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
@@ -756,17 +744,4 @@ private fun openNewContact(context: Context, number: String) {
     runCatching { context.startActivity(intent) }
 }
 
-private fun dtmfTone(digit: Char): Int = when (digit) {
-    '1' -> ToneGenerator.TONE_DTMF_1
-    '2' -> ToneGenerator.TONE_DTMF_2
-    '3' -> ToneGenerator.TONE_DTMF_3
-    '4' -> ToneGenerator.TONE_DTMF_4
-    '5' -> ToneGenerator.TONE_DTMF_5
-    '6' -> ToneGenerator.TONE_DTMF_6
-    '7' -> ToneGenerator.TONE_DTMF_7
-    '8' -> ToneGenerator.TONE_DTMF_8
-    '9' -> ToneGenerator.TONE_DTMF_9
-    '0' -> ToneGenerator.TONE_DTMF_0
-    '*' -> ToneGenerator.TONE_DTMF_S
-    else -> ToneGenerator.TONE_DTMF_P
-}
+

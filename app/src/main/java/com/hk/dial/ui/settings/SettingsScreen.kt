@@ -1254,12 +1254,10 @@ private fun GpuCompatibilityPage(onClose: () -> Unit) {
                         )
                         Spacer(Modifier.height(10.dp))
                         DialText(
-                            when (if (enabled) mode else com.hk.dial.ui.scale.GpuMode.MAXIMUM) {
-                                com.hk.dial.ui.scale.GpuMode.MAXIMUM -> "Full glass, blur, and animations."
-                                com.hk.dial.ui.scale.GpuMode.BETTER -> "Full glass with simpler transitions."
-                                com.hk.dial.ui.scale.GpuMode.MEDIUM -> "Reduced backdrop capture and simpler transitions."
-                                com.hk.dial.ui.scale.GpuMode.LOW -> "Opaque surfaces, no blur/refraction, minimal transitions."
-                                com.hk.dial.ui.scale.GpuMode.LOWEST -> "Most compatible: no blur/refraction and minimal animations."
+                            when (if (enabled) mode else com.hk.dial.ui.scale.GpuMode.FULL) {
+                                com.hk.dial.ui.scale.GpuMode.FULL -> "Full glass, live backdrop, blur and animations."
+                                com.hk.dial.ui.scale.GpuMode.REDUCED -> "No live backdrop or progressive blur; short transitions."
+                                com.hk.dial.ui.scale.GpuMode.MINIMUM -> "Opaque surfaces, no blur, no animations."
                             },
                             style = IosTypography.footnote,
                             color = colors.secondaryContent,

@@ -1,6 +1,9 @@
 package com.hk.dial.search
 
 import com.hk.dial.data.contacts.Contact
+import com.hk.dial.util.NumberInterpreter
+import com.hk.dial.util.PlatformNumberInterpreter
+import com.hk.dial.util.toE164Number
 import java.text.Normalizer
 import java.util.Locale
 
@@ -17,9 +20,11 @@ data class ContactMatch(
  *
  * Rules:
  * - numbers are only matched when the query has no letters;
+ * - numbers are interpreted with the country of the SIM/network (falling back
+ *   to the locale), so saved and dialled formats match across country codes
+ *   and trunk prefixes without hardcoding any country;
  * - every contact is scored, then results are sorted, then limited (one per contact);
- * - rank: number prefix (ignoring +91 / leading 0) < name or word prefix < initials
- *   < number substring of 3+ digits;
+ * - rank: number prefix < name or word prefix < initials < number substring of 3+ digits;
  * - names match literally (accents stripped) for letter queries and via T9 digits
  *   for digit queries; mid-word name matches are dropped.
  */
@@ -41,17 +46,33 @@ object ContactSearch {
         'w' to "9", 'x' to "9", 'y' to "9", 'z' to "9",
     )
 
-    fun search(contacts: List<Contact>, query: String, limit: Int = 20): List<ContactMatch> {
+    fun search(
+        contacts: List<Contact>,
+        query: String,
+        limit: Int = 20,
+        countryIso: String = Locale.getDefault().country,
+        interpreter: NumberInterpreter = PlatformNumberInterpreter,
+    ): List<ContactMatch> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         val hasLetters = trimmed.any { it.isLetter() }
         val folded = fold(trimmed)
         val t9Query = t9Digits(folded)
         val digits = trimmed.filter { it.isDigit() }
-        val numberQuery = digitsKey(digits)
+        val country = countryIso.ifBlank { Locale.getDefault().country }
+        val queryForms = if (!hasLetters && digits.isNotEmpty()) {
+            numberForms(
+                raw = trimmed,
+                countryIso = country,
+                includeInternational = trimmed.trimStart().startsWith("+") || digits.length >= 10,
+                interpreter = interpreter,
+            )
+        } else {
+            emptyList()
+        }
         val matches = ArrayList<ContactMatch>(contacts.size)
         for (contact in contacts) {
-            val match = matchContact(contact, hasLetters, folded, t9Query, numberQuery) ?: continue
+            val match = matchContact(contact, hasLetters, folded, t9Query, queryForms, country, interpreter) ?: continue
             matches += match
         }
         return matches
@@ -64,18 +85,24 @@ object ContactSearch {
         hasLetters: Boolean,
         foldedQuery: String,
         t9Query: String,
-        numberQuery: String,
+        queryForms: List<String>,
+        countryIso: String,
+        interpreter: NumberInterpreter,
     ): ContactMatch? {
         var bestScore = Int.MAX_VALUE
         var bestNumber = contact.numbers.firstOrNull().orEmpty()
 
-        if (!hasLetters && numberQuery.isNotEmpty()) {
+        if (!hasLetters && queryForms.isNotEmpty()) {
             contact.numbers.forEach { number ->
-                val numberKey = digitsKey(number)
-                if (numberKey.isEmpty()) return@forEach
+                val forms = numberForms(number, countryIso, includeInternational = true, interpreter = interpreter)
+                if (forms.isEmpty()) return@forEach
+                val prefix = forms.any { form -> queryForms.any { query -> form.startsWith(query) } }
+                val contains = queryForms.any { query ->
+                    query.length >= 3 && forms.any { form -> form.contains(query) }
+                }
                 val score = when {
-                    numberKey.startsWith(numberQuery) -> SCORE_NUMBER_PREFIX
-                    numberQuery.length >= 3 && numberKey.contains(numberQuery) -> SCORE_NUMBER_SUBSTRING
+                    prefix -> SCORE_NUMBER_PREFIX
+                    contains -> SCORE_NUMBER_SUBSTRING
                     else -> Int.MAX_VALUE
                 }
                 if (score < bestScore) {
@@ -120,6 +147,34 @@ object ContactSearch {
         return Int.MAX_VALUE
     }
 
+    /**
+     * Comparable digit forms of a number: E.164 (when it can be interpreted),
+     * the formatted national number without its trunk prefix, and the raw digits.
+     */
+    private fun numberForms(
+        raw: String,
+        countryIso: String,
+        includeInternational: Boolean,
+        interpreter: NumberInterpreter,
+    ): List<String> {
+        val digits = raw.filter { it.isDigit() }
+        if (digits.isEmpty() || countryIso.isBlank()) return emptyList()
+        val forms = LinkedHashSet<String>()
+        if (includeInternational) {
+            toE164Number(raw, countryIso, interpreter)
+                ?.filter { it.isDigit() }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(forms::add)
+        }
+        interpreter.toNational(raw, countryIso)
+            ?.filter { it.isDigit() }
+            ?.trimStart('0')
+            ?.takeIf { it.isNotEmpty() }
+            ?.let(forms::add)
+        digits.trimStart('0').takeIf { it.isNotEmpty() }?.let(forms::add)
+        return forms.toList()
+    }
+
     /** Accent-stripped lowercase form used for every comparison. */
     private fun fold(text: String): String =
         Normalizer.normalize(text, Normalizer.Form.NFD)
@@ -135,12 +190,5 @@ object ContactSearch {
                 ch.isDigit() -> append(ch)
             }
         }
-    }
-
-    /** Digits only, ignoring a +91 country code or leading trunk zeros. */
-    private fun digitsKey(raw: String): String {
-        var digits = raw.filter { it.isDigit() }
-        if (digits.length > 10 && digits.startsWith("91")) digits = digits.substring(2)
-        return digits.trimStart('0')
     }
 }

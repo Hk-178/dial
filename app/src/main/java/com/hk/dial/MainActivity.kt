@@ -11,10 +11,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import com.hk.dial.telecom.CallNotifications
 import com.hk.dial.telecom.CallRegistry
+import com.hk.dial.ui.keypad.placeCall
 
 class MainActivity : ComponentActivity() {
     /** Set when a notification asks for the Recents tab; consumed by RootShell. */
     private val openRecentsRequest = mutableStateOf(false)
+
+    /** tel: intents fill the keypad without placing a call; consumed by RootShell. */
+    private val keypadNumberRequest = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         com.hk.dial.data.logs.CrashLogStore.install(this)
@@ -22,11 +26,12 @@ class MainActivity : ComponentActivity() {
         openRecentsRequest.value =
             intent?.getBooleanExtra(CallNotifications.EXTRA_OPEN_RECENTS, false) == true
         handleCallIntent(intent)
+        handleTelIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        setContent { DialApp(openRecentsRequest) }
+        setContent { DialApp(openRecentsRequest, keypadNumberRequest) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -36,6 +41,21 @@ class MainActivity : ComponentActivity() {
             openRecentsRequest.value = true
         }
         handleCallIntent(intent)
+        handleTelIntent(intent)
+    }
+
+    /**
+     * A tel: link (ACTION_DIAL / ACTION_VIEW) only prefills the keypad - Dial never
+     * auto-calls just because an intent carried a number.
+     */
+    private fun handleTelIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (!"tel".equals(data.scheme, ignoreCase = true)) return
+        val number = data.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
+        Log.i(TAG, "Prefilling the keypad from a tel: intent")
+        keypadNumberRequest.value = number
+        // Consume the data so the same number is not refilled on activity recreation.
+        intent.data = null
     }
 
     /**
@@ -67,13 +87,16 @@ class MainActivity : ComponentActivity() {
                 val callBack = action == CallNotifications.ACTION_CALL_BACK
                 Log.i(TAG, "${if (callBack) "Call back" else "Message"} for $number from notification")
                 CallNotifications.removeMissed(this, number)
-                val uri = Uri.parse((if (callBack) "tel:" else "smsto:") + Uri.encode(number))
-                val target = Intent(if (callBack) Intent.ACTION_CALL else Intent.ACTION_SENDTO, uri)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                try {
-                    startActivity(target)
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Could not launch ${if (callBack) "call back" else "message"} for $number", t)
+                if (callBack) {
+                    placeCall(this, number)
+                } else {
+                    val target = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number)))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        startActivity(target)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Could not launch message for $number", t)
+                    }
                 }
             }
         }

@@ -106,7 +106,10 @@ private const val PREFS = "dial_prefs"
 private const val KEY_LAST_TAB = "last_tab"
 
 @Composable
-fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
+fun RootShell(
+    openRecentsRequest: MutableState<Boolean>? = null,
+    keypadNumberRequest: MutableState<String?>? = null,
+) {
     val context = LocalContext.current
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
@@ -129,6 +132,15 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
         }
     }
     var contactsSearchPrefill by remember { mutableStateOf<String?>(null) }
+    var keypadPrefill by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(keypadNumberRequest?.value) {
+        val number = keypadNumberRequest?.value
+        if (!number.isNullOrBlank()) {
+            keypadPrefill = number
+            tab = DialTab.Keypad
+            keypadNumberRequest.value = null
+        }
+    }
     var selection by remember { mutableStateOf(SelectionBarState()) }
     var clearSelectionTick by remember { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
@@ -204,6 +216,7 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
                                             duration = group.duration,
                                             count = group.count,
                                             entryIds = group.entryIds,
+                                            countryIso = group.countryIso,
                                         ),
                                     )
                                 },
@@ -223,6 +236,8 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
                                 onAddContact = { number ->
                                     detail = ContactDetailArgs(number = number, startEditing = true)
                                 },
+                                prefillNumber = keypadPrefill,
+                                onPrefillConsumed = { keypadPrefill = null },
                             )
                         }
                     }
@@ -248,8 +263,12 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
                 AnimatedContent(
                     targetState = selection.active && tab != DialTab.Keypad,
                     transitionSpec = {
-                        (slideInVertically(animationSpec = tween(260)) { it / 2 } + fadeIn(tween(180))) togetherWith
-                            (slideOutVertically(animationSpec = tween(220)) { it / 2 } + fadeOut(tween(140)))
+                        when {
+                            gpuMode.minimalAnimations -> fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                            gpuMode.shortTransitions -> fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+                            else -> (slideInVertically(animationSpec = tween(260)) { it / 2 } + fadeIn(tween(180))) togetherWith
+                                (slideOutVertically(animationSpec = tween(220)) { it / 2 } + fadeOut(tween(140)))
+                        }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                     label = "bottomBarSwap",
@@ -358,12 +377,12 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
                 val directionSign = if (layoutDirection == LayoutDirection.Ltr) 1 else -1
                 val pageEnter = when {
                     gpuMode.minimalAnimations -> fadeIn(tween(0))
-                    gpuMode.simpleTransitions -> fadeIn(tween(120))
+                    gpuMode.shortTransitions -> fadeIn(tween(120))
                     else -> slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { directionSign * it } + fadeIn(tween(140))
                 }
                 val pageExit = when {
                     gpuMode.minimalAnimations -> fadeOut(tween(0))
-                    gpuMode.simpleTransitions -> fadeOut(tween(100))
+                    gpuMode.shortTransitions -> fadeOut(tween(100))
                     else -> slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 360f)) { directionSign * it } + fadeOut(tween(120))
                 }
 
@@ -394,13 +413,21 @@ fun RootShell(openRecentsRequest: MutableState<Boolean>? = null) {
                 }
 
                 // In-call surface, driven by Telecom only while Dial is the default dialer.
-                val activeCall = CallRegistry.calls.firstOrNull { it.state != android.telecom.Call.STATE_DISCONNECTED }
+                val activeCall = CallRegistry.displayedCall()
                 var shownCall by remember { mutableStateOf<TelecomCall?>(null) }
                 LaunchedEffect(activeCall) { if (activeCall != null) shownCall = activeCall }
                 AnimatedVisibility(
                     visible = activeCall != null,
-                    enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(180)),
-                    exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(140)),
+                    enter = when {
+                        gpuMode.minimalAnimations -> fadeIn(tween(0))
+                        gpuMode.shortTransitions -> fadeIn(tween(120))
+                        else -> slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(180))
+                    },
+                    exit = when {
+                        gpuMode.minimalAnimations -> fadeOut(tween(0))
+                        gpuMode.shortTransitions -> fadeOut(tween(100))
+                        else -> slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(140))
+                    },
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     shownCall?.let { call ->

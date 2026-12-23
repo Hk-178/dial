@@ -8,7 +8,7 @@ import com.hk.dial.data.calllog.CallGroup
 import com.hk.dial.data.calllog.CallLogEntry
 import com.hk.dial.data.calllog.CallLogRepository
 import com.hk.dial.data.calllog.groupCalls
-import com.hk.dial.util.normalizePhoneNumber
+import com.hk.dial.util.sameNumber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -135,10 +135,9 @@ class CallsViewModel(context: Context) {
             .filter { !state.missedOnly || it.isMissed }
             .filter { group ->
                 if (q.isBlank()) return@filter true
-                val qNorm = normalizePhoneNumber(q)
                 val nameMatch = group.name?.contains(q, ignoreCase = true) == true
                 val numberMatch = group.number.contains(q) ||
-                    (qNorm.isNotBlank() && group.number.filter { it.isDigit() || it == '+' }.contains(qNorm))
+                    sameNumber(q, group.number, group.countryIso)
                 nameMatch || numberMatch
             }
             .toList()

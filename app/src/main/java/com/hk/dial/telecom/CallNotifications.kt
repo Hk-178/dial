@@ -27,6 +27,8 @@ import android.util.Log
 import android.util.LruCache
 import com.hk.dial.MainActivity
 import com.hk.dial.R
+import com.hk.dial.data.directory.NumberDirectory
+import com.hk.dial.data.directory.identityFor
 
 /**
  * Every call notification Dial posts:
@@ -145,7 +147,8 @@ object CallNotifications {
             it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING
         }
         val ringing = live.firstOrNull { it.incoming && it.state == Call.STATE_RINGING }
-        val active = live.firstOrNull { it.state == Call.STATE_ACTIVE }
+        val active = live.firstOrNull { it.isConference }
+            ?: live.firstOrNull { it.state == Call.STATE_ACTIVE }
             ?: live.firstOrNull { it.state in ongoingStates }
         try {
             when {
@@ -521,11 +524,13 @@ object CallNotifications {
         )
 
     private fun person(context: Context, call: TelecomCall): Person {
+        val identity = NumberDirectory.get(context).snapshot.value
+            .identityFor(call.number, call.countryIso, fallbackName = call.name, fallbackPhotoUri = call.photoUri)
         val builder = Person.Builder()
             .setKey(call.number)
-            .setName(call.name?.takeIf { it.isNotBlank() } ?: call.number.ifBlank { "Unknown caller" })
+            .setName(identity.name ?: call.number.ifBlank { "Unknown caller" })
             .setImportant(true)
-        val icon = personIcon(context, call.photoUri)
+        val icon = personIcon(context, identity.photoUri)
         if (icon != null) builder.setIcon(icon)
         return builder.build()
     }

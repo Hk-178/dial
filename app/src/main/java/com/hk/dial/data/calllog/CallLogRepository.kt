@@ -1,5 +1,6 @@
 package com.hk.dial.data.calllog
 
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Context
 import android.database.ContentObserver
@@ -8,7 +9,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
 import android.provider.ContactsContract
+import android.telecom.PhoneAccountHandle
 import com.hk.dial.util.normalizePhoneNumber
+import com.hk.dial.util.phoneCountryIso
+import com.hk.dial.util.phoneMatchKey
+import com.hk.dial.util.sameNumber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,6 +102,11 @@ class CallLogRepository private constructor(appContext: Context) {
         queryPage(limit, offset, null, null)
     }
 
+    /** Recent entries for read-only screens that need history beyond the paged list. */
+    suspend fun queryRecent(limit: Int): List<CallLogEntry> = withContext(Dispatchers.IO) {
+        queryPage(limit, 0, null, null)
+    }
+
     /** Most recent number in the call log, regardless of incoming/outgoing direction. */
     suspend fun lastNumber(): String = withContext(Dispatchers.IO) {
         val cursor = runCatching {
@@ -119,10 +129,9 @@ class CallLogRepository private constructor(appContext: Context) {
         if (number.isBlank()) return emptyList()
         val direct = queryPage(limit, 0, "${CallLog.Calls.NUMBER} = ?", arrayOf(number))
         if (direct.isNotEmpty()) return direct
-        val normalized = normalizePhoneNumber(number)
-        if (normalized.isBlank()) return emptyList()
+        val defaultCountry = phoneCountryIso(context)
         return queryPage(200, 0, null, null)
-            .filter { normalizePhoneNumber(it.number) == normalized }
+            .filter { sameNumber(it.number, number, it.countryIso.ifBlank { defaultCountry }) }
             .take(limit)
     }
 
@@ -158,8 +167,12 @@ class CallLogRepository private constructor(appContext: Context) {
             CallLog.Calls.NUMBER_PRESENTATION,
             CallLog.Calls.IS_READ,
             CallLog.Calls.FEATURES,
+            CallLog.Calls.PHONE_ACCOUNT_ID,
+            CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME,
         )
         val entries = mutableListOf<CallLogEntry>()
+        val defaultCountry = phoneCountryIso(context)
+        val countryByAccount = HashMap<PhoneAccountHandle, String>()
         val uri = CallLog.Calls.CONTENT_URI.buildUpon()
             .appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, limit.toString())
             .appendQueryParameter(CallLog.Calls.OFFSET_PARAM_KEY, offset.toString())
@@ -183,8 +196,23 @@ class CallLogRepository private constructor(appContext: Context) {
                 val presentationCol = cursor.getColumnIndex(CallLog.Calls.NUMBER_PRESENTATION)
                 val readCol = cursor.getColumnIndex(CallLog.Calls.IS_READ)
                 val featuresCol = cursor.getColumnIndex(CallLog.Calls.FEATURES)
+                val accountIdCol = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID)
+                val accountComponentCol = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME)
                 while (cursor.moveToNext()) {
                     val number = cursor.getStringOrNull(numberCol).orEmpty()
+                    val component = cursor.getStringOrNull(accountComponentCol)
+                        ?.let { ComponentName.unflattenFromString(it) }
+                    val accountId = cursor.getStringOrNull(accountIdCol)
+                    val account = if (component != null && accountId != null) {
+                        PhoneAccountHandle(component, accountId)
+                    } else {
+                        null
+                    }
+                    val country = if (account == null) {
+                        defaultCountry
+                    } else {
+                        countryByAccount.getOrPut(account) { phoneCountryIso(context, account) }
+                    }
                     entries += CallLogEntry(
                         id = cursor.getLongOrDefault(idCol, 0L),
                         number = number,
@@ -198,6 +226,8 @@ class CallLogRepository private constructor(appContext: Context) {
                         presentation = cursor.getIntOrDefault(presentationCol, CallLog.Calls.PRESENTATION_ALLOWED),
                         isRead = cursor.getIntOrDefault(readCol, 1) == 1,
                         features = cursor.getIntOrDefault(featuresCol, 0),
+                        countryIso = country,
+                        matchKey = phoneMatchKey(number, country),
                     )
                 }
             }
@@ -249,7 +279,7 @@ fun groupCalls(entries: List<CallLogEntry>): List<CallGroup> {
 
     fun flush() {
         groups += CallGroup(
-            key = "${current.normalizedNumber.ifBlank { current.number }}|${current.type}|${current.date}|${ids.first()}",
+            key = "${current.matchKey.ifBlank { current.number }}|${current.type}|${current.date}|${ids.first()}",
             number = current.number,
             name = current.name,
             photoUri = current.photoUri,
@@ -262,17 +292,15 @@ fun groupCalls(entries: List<CallLogEntry>): List<CallGroup> {
             isWifi = current.isWifi,
             isHd = current.isHd,
             entryIds = ids.toList(),
+            countryIso = current.countryIso,
         )
     }
 
     for (index in 1 until entries.size) {
         val next = entries[index]
-        val sameNumber = when {
-            current.normalizedNumber.isNotBlank() && next.normalizedNumber.isNotBlank() ->
-                current.normalizedNumber == next.normalizedNumber
-            else -> current.number == next.number
-        }
-        if (sameNumber && current.type == next.type) {
+        val country = current.countryIso.ifBlank { next.countryIso }
+        val same = sameNumber(current.number, next.number, country)
+        if (same && current.type == next.type) {
             count++
             ids += next.id
             if (next.name != null && current.name == null) current = current.copy(name = next.name, photoUri = next.photoUri ?: current.photoUri)

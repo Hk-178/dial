@@ -100,5 +100,7 @@ dependencies {
     implementation("io.github.neoruaa.glasmio:glasmio-icons:0.1.7")
 
     testImplementation("junit:junit:4.13.2")
+    // Same engine Android's PhoneNumberUtils uses, for JVM number-matching tests.
+    testImplementation("com.googlecode.libphonenumber:libphonenumber:9.0.46")
 }
 

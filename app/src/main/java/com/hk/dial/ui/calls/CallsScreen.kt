@@ -1,7 +1,5 @@
 package com.hk.dial.ui.calls
 
-import android.content.Context
-import android.content.Intent
 import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.Toast
@@ -64,15 +62,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hk.dial.data.calllog.CallGroup
-import com.hk.dial.data.contacts.Contact
+import com.hk.dial.data.directory.NumberDirectory
+import com.hk.dial.data.directory.identityFor
 import com.hk.dial.data.recordings.CallRecordingStore
 import com.hk.dial.data.recordings.Recording
-import com.hk.dial.data.contacts.ContactsRepository
 import com.hk.dial.theme.DialCoral
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.components.ContactAvatar
 import com.hk.dial.ui.keypad.T9Match
-import com.hk.dial.util.normalizePhoneNumber
+import com.hk.dial.ui.keypad.placeCall
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -131,19 +129,8 @@ fun CallsScreen(
     }
     val groups = remember(state) { viewModel.visibleGroups() }
     val sections = remember(groups) { buildCallSections(groups) }
-    // Source of truth: live contacts from app-wide repository.
-    val contacts by ContactsRepository.get(context).contacts.collectAsState(initial = emptyList())
-    val contactPhotos = remember(contacts) {
-        contacts.flatMap { contact ->
-            val photo = contact.photoUri ?: return@flatMap emptyList()
-            contact.numbers.map { normalizePhoneNumber(it) to photo }
-        }.toMap()
-    }
-    val contactNames = remember(contacts) {
-        contacts.flatMap { contact ->
-            contact.numbers.map { normalizePhoneNumber(it) to contact.name }
-        }.filter { it.second.isNotBlank() }.toMap()
-    }
+    // Source of truth: the shared number directory (contacts + call log, matched by number).
+    val directory by NumberDirectory.get(context).snapshot.collectAsState()
     val listState = rememberLazyListState()
     val nearEnd by remember {
         derivedStateOf {
@@ -282,11 +269,12 @@ fun CallsScreen(
                                     )
                                     GlasmioGroupedList {
                                         section.groups.forEachIndexed { index, group ->
+                                            val identity = directory.identityFor(group.number, group.countryIso)
                                             CallRow(
                                                 group = group,
                                                 showTopSeparator = index > 0,
-                                                resolvedPhotoUri = contactPhotos[normalizePhoneNumber(group.number)],
-                                                resolvedName = contactNames[normalizePhoneNumber(group.number)],
+                                                resolvedPhotoUri = identity.photoUri,
+                                                resolvedName = identity.name,
                                                 selected = group.key in state.selectedIds,
                                                 selectionMode = state.selectionMode,
                                                 onClick = {
@@ -298,7 +286,7 @@ fun CallsScreen(
                                                     else viewModel.toggleSelection(group)
                                                 },
                                                 onInfoClick = {
-                                                    onOpenContact(group, contactPhotos[normalizePhoneNumber(group.number)], contactNames[normalizePhoneNumber(group.number)])
+                                                    onOpenContact(group, identity.photoUri, identity.name)
                                                 },
                                             )
                                         }
@@ -352,7 +340,9 @@ private fun DialResultsPage(
     onNoMatchAction: (String) -> Unit,
 ) {
     val colors = LocalGlassColors.current
-    val formatted = remember(number) { formatDialNumber(number) }
+    val context = LocalContext.current
+    val country = remember(context) { com.hk.dial.util.phoneCountryIso(context) }
+    val formatted = remember(number, country) { com.hk.dial.util.formatPhoneNumber(number, country) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -458,28 +448,6 @@ private fun NoMatchActionRow(
         Spacer(Modifier.width(14.dp))
         Text(label, style = IosTypography.body, color = colors.content, modifier = Modifier.weight(1f))
         SfIcon("chevron.right", contentDescription = null, size = 14.dp, tint = colors.secondaryContent)
-    }
-}
-
-private fun formatDialNumber(raw: String): String {
-    val country = Locale.getDefault().country.ifBlank { "US" }
-    val formatted = runCatching {
-        android.telephony.PhoneNumberUtils.formatNumber(raw, country)
-    }.getOrNull()
-    return formatted?.takeIf { it.isNotBlank() } ?: raw
-}
-
-private fun placeCall(context: Context, number: String) {
-    val clean = number.trim()
-    if (clean.isBlank()) return
-    LastDialed.number = clean
-    val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(clean)}"))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val started = runCatching { context.startActivity(intent) }.isSuccess
-    if (!started) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(clean)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
     }
 }
 

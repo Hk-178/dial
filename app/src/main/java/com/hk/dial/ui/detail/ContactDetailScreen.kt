@@ -61,16 +61,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.hk.dial.data.calllog.CallLogEntry
-import com.hk.dial.data.calllog.CallLogRepository
 import com.hk.dial.data.contacts.ContactWriter
 import com.hk.dial.data.contacts.ContactsRepository
+import com.hk.dial.data.directory.NumberDirectory
+import com.hk.dial.data.directory.identityFor
 import com.hk.dial.theme.DialCoral
 import com.hk.dial.theme.DialGold
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.components.DialText
 import com.hk.dial.ui.components.rememberContactPhoto
+import com.hk.dial.ui.scale.PerfMode
+import com.hk.dial.ui.keypad.placeCall
 import com.hk.dial.util.avatarLetter
-import com.hk.dial.util.normalizePhoneNumber
+import com.hk.dial.util.phoneMatchKey
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
@@ -99,6 +102,8 @@ data class CallDetail(
     val duration: Long,
     val count: Int,
     val entryIds: List<Long> = emptyList(),
+    /** Country of the SIM that handled the call, used to match its number formats. */
+    val countryIso: String = "",
 )
 
 data class ContactDetailArgs(
@@ -114,22 +119,28 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     val scope = rememberCoroutineScope()
-    val contacts by com.hk.dial.data.contacts.ContactsRepository.get(context).contacts.collectAsState(initial = emptyList())
+    val gpuMode = PerfMode.effective
+    val directory by NumberDirectory.get(context).snapshot.collectAsState()
     val targetNumber = args.number
-    val contact = remember(args.contactId, targetNumber, contacts) {
+    // The call's SIM decides how its number is read; fall back to the device default.
+    val countryIso = args.call?.countryIso?.takeIf { it.isNotBlank() } ?: directory.defaultCountryIso
+    val contact = remember(args.contactId, targetNumber, directory, countryIso) {
         when {
-            args.contactId != null -> contacts.firstOrNull { it.id == args.contactId }
-            targetNumber.isNotBlank() -> {
-                val norm = normalizePhoneNumber(targetNumber)
-                contacts.firstOrNull { c -> c.numbers.any { normalizePhoneNumber(it) == norm } }
-            }
+            args.contactId != null -> directory.contacts.firstOrNull { it.id == args.contactId }
+            targetNumber.isNotBlank() -> directory.contactFor(targetNumber, countryIso)
             else -> null
         }
     }
     val resolvedId = contact?.id ?: args.contactId
-    val displayName = contact?.name ?: targetNumber.ifBlank { "Unknown" }
-    val displayNumbers = (contact?.numbers?.takeIf { it.isNotEmpty() } ?: listOf(targetNumber)).filter { it.isNotBlank() }.distinct()
-    val displayPhotoUri = contact?.photoUri
+    val identity = directory.identityFor(targetNumber, countryIso, fallbackName = contact?.name)
+    val displayName = identity.name ?: targetNumber.ifBlank { "Unknown" }
+    // The tapped number stays primary; the contact's other numbers follow.
+    val displayNumbers = remember(contact, targetNumber, countryIso) {
+        (listOf(targetNumber) + contact?.numbers.orEmpty())
+            .filter { it.isNotBlank() }
+            .distinctBy { phoneMatchKey(it, countryIso) }
+    }
+    val displayPhotoUri = identity.photoUri
     val starred = contact?.starred ?: false
     var editing by remember(args) { mutableStateOf(args.startEditing) }
     var emails by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -163,7 +174,7 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
     }
 
     // Extended contact data (emails, notes, source, WhatsApp) and previous calls.
-    LaunchedEffect(resolvedId, refreshKey, contacts) {
+    LaunchedEffect(resolvedId, refreshKey, directory.contacts) {
         val id = resolvedId ?: return@LaunchedEffect
         val data = withContext(Dispatchers.IO) { ContactWriter(context).readEditData(id) }
         if (data != null) {
@@ -174,11 +185,16 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(args.call, targetNumber) {
-        val call = args.call ?: return@LaunchedEffect
+    // Full history for every number of the contact, not just the tapped one.
+    LaunchedEffect(args.call, displayNumbers, countryIso, directory.entries) {
+        if (displayNumbers.isEmpty()) {
+            callHistory = emptyList()
+            return@LaunchedEffect
+        }
+        val excluded = args.call?.entryIds.orEmpty().toSet()
         callHistory = withContext(Dispatchers.IO) {
-            CallLogRepository.get(context).queryForNumber(targetNumber, limit = 6)
-        }.filter { it.id !in call.entryIds }.take(3)
+            NumberDirectory.get(context).fullHistoryFor(displayNumbers, countryIso)
+        }.filter { it.id !in excluded }
     }
 
     fun copyNumber(number: String) {
@@ -215,30 +231,35 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                     }
 
                     Spacer(Modifier.height(24.dp))
-                    args.call?.let { call ->
+                    if (args.call != null || callHistory.isNotEmpty()) {
                         GlasmioGroupedList {
-                            GlasmioListRow(
-                                title = call.label,
-                                subtitle = formatCallTimestamp(call.date),
-                                systemName = "phone",
-                                titleColor = if (call.label.startsWith("Missed")) DialCoral else Color.Unspecified,
-                                showTopSeparator = false,
-                            )
-                            if (call.duration > 0) {
+                            args.call?.let { call ->
                                 GlasmioListRow(
-                                    title = "Duration",
-                                    detail = formatCallDuration(call.duration),
-                                    systemName = "clock",
+                                    title = call.label,
+                                    subtitle = formatCallTimestamp(call.date),
+                                    systemName = "phone",
+                                    titleColor = if (call.label.startsWith("Missed")) DialCoral else Color.Unspecified,
+                                    showTopSeparator = false,
                                 )
-                            }
-                            if (call.count > 1) {
-                                GlasmioListRow(
-                                    title = "History",
-                                    detail = "${call.count} calls",
-                                    systemName = "clock.arrow.circlepath",
-                                )
+                                if (call.duration > 0) {
+                                    GlasmioListRow(
+                                        title = "Duration",
+                                        detail = formatCallDuration(call.duration),
+                                        systemName = "clock",
+                                    )
+                                }
+                                if (call.count > 1) {
+                                    GlasmioListRow(
+                                        title = "History",
+                                        detail = "${call.count} calls",
+                                        systemName = "clock.arrow.circlepath",
+                                    )
+                                }
                             }
                             callHistory.forEachIndexed { index, entry ->
+                                val entryNumber = entry.number.takeIf {
+                                    phoneMatchKey(it, countryIso) != phoneMatchKey(primaryNumber, countryIso)
+                                }
                                 GlasmioListRow(
                                     title = when {
                                         entry.isMissed -> "Missed call"
@@ -248,10 +269,11 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                                     subtitle = buildString {
                                         append(formatCallTimestamp(entry.date))
                                         if (entry.duration > 0) append(" · ${formatCallDuration(entry.duration)}")
+                                        if (!entryNumber.isNullOrBlank()) append(" · $entryNumber")
                                     },
                                     systemName = if (entry.isOutgoing) "arrow.up.right" else "arrow.down.left",
                                     titleColor = if (entry.isMissed) DialCoral else Color.Unspecified,
-                                    showTopSeparator = true,
+                                    showTopSeparator = args.call != null || index > 0,
                                 )
                             }
                         }
@@ -333,8 +355,16 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
 
         AnimatedVisibility(
             visible = editing,
-            enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(140)),
-            exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(120)),
+            enter = when {
+                gpuMode.minimalAnimations -> fadeIn(tween(0))
+                gpuMode.shortTransitions -> fadeIn(tween(120))
+                else -> slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(140))
+            },
+            exit = when {
+                gpuMode.minimalAnimations -> fadeOut(tween(0))
+                gpuMode.shortTransitions -> fadeOut(tween(90))
+                else -> slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(120))
+            },
         ) {
             if (editing) {
                 ContactEditScreen(
@@ -538,13 +568,6 @@ private fun NumberAction(icon: String, contentDescription: String, onClick: () -
     ) {
         SfIcon(icon, contentDescription = contentDescription, size = 17.dp, tint = DialGreen)
     }
-}
-
-private fun placeCall(context: Context, number: String) {
-    if (number.isBlank()) return
-    val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
 }
 
 private fun messageNumber(context: Context, number: String) {

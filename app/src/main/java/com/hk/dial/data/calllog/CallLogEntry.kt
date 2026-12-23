@@ -15,6 +15,10 @@ data class CallLogEntry(
     val presentation: Int,
     val isRead: Boolean,
     val features: Int,
+    /** Country of the SIM that handled the call, used to interpret [number]. */
+    val countryIso: String = "",
+    /** E.164 form of [number] (or exact digits when it cannot be converted). */
+    val matchKey: String = "",
 ) {
     val isMissed: Boolean get() = type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE
     val isOutgoing: Boolean get() = type == CallLog.Calls.OUTGOING_TYPE
@@ -38,6 +42,7 @@ data class CallGroup(
     val isWifi: Boolean,
     val isHd: Boolean,
     val entryIds: List<Long>,
+    val countryIso: String = "",
 ) {
     val isMissed: Boolean get() = type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE
     val isOutgoing: Boolean get() = type == CallLog.Calls.OUTGOING_TYPE

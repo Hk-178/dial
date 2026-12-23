@@ -1,8 +1,6 @@
 package com.hk.dial.ui.favourites
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -152,7 +150,5 @@ fun FavouritesScreen(
 private fun callContact(context: Context, contact: Contact) {
     val number = contact.numbers.firstOrNull().orEmpty()
     if (number.isBlank()) return
-    val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
+    com.hk.dial.ui.keypad.placeCall(context, number)
 }

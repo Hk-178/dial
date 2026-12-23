@@ -12,7 +12,8 @@ import android.provider.ContactsContract.CommonDataKinds.Photo
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
-import com.hk.dial.util.normalizePhoneNumber
+import com.hk.dial.util.phoneCountryIso
+import com.hk.dial.util.sameNumber
 
 data class ContactNameParts(
     val first: String = "",
@@ -363,8 +364,9 @@ class ContactWriter(private val context: Context) {
             .filter { it.number.isNotBlank() }
             .map { it.copy(number = it.number.trim()) }
             .toMutableList()
+        val country = phoneCountryIso(context)
         existing.forEach { (dataId, old) ->
-            val index = remaining.indexOfFirst { normalizePhoneNumber(it.number) == normalizePhoneNumber(old.first) }
+            val index = remaining.indexOfFirst { sameNumber(it.number, old.first, country) }
             if (index >= 0) {
                 val updated = remaining.removeAt(index)
                 if (updated.number != old.first || updated.type != old.second) {

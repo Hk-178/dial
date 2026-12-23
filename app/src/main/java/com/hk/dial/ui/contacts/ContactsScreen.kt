@@ -2,7 +2,6 @@
 package com.hk.dial.ui.contacts
 
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,12 +100,13 @@ fun ContactsScreen(
 
     val q = query.text.trim()
     val searching = active && q.isNotEmpty()
-    val filtered = remember(q, contacts, active) {
+    val searchCountry = remember(context) { com.hk.dial.util.phoneCountryIso(context) }
+    val filtered = remember(q, contacts, active, searchCountry) {
         if (!searching) {
             contacts
         } else {
             // Same engine as the keypad, so "Search for" shows the keypad's T9 results.
-            ContactSearch.search(contacts, q, limit = Int.MAX_VALUE).map { it.contact }
+            ContactSearch.search(contacts, q, limit = Int.MAX_VALUE, countryIso = searchCountry).map { it.contact }
         }
     }
 
@@ -162,9 +162,7 @@ fun ContactsScreen(
     fun callContact(contact: Contact) {
         val number = contact.numbers.firstOrNull().orEmpty()
         if (number.isBlank()) return
-        val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        com.hk.dial.ui.keypad.placeCall(context, number)
     }
 
     fun toggleContact(contact: Contact) {
