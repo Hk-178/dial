@@ -78,7 +78,7 @@ Call recording behavior depends on Android version, device, ROM, and call audio 
 - [Glasmio](https://github.com/NEORUAA/Glasmio) — glass UI components/effects.
 - Jetpack Compose / AndroidX — app UI and platform APIs.
 - SF Symbols assets as bundled by Glasmio.
-
+- ongoing call background used in screenshot is provided by [sankar-h](https://github.com/sankar-h)
 ## Docs
 
 - [CHANGELOG.md](CHANGELOG.md)
