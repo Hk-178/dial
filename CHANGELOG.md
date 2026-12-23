@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.5.0 (2026-12-23)
+
+In-call overhaul, conference calling, contact accounts, and Trash.
+
+### Highlights
+
+- **One in-call layout** for incoming, dialing, and ongoing calls. Answer and Decline merge into the End pill as you answer, the header slides into place, and the other controls fade in.
+- **Conference calls** - merge two calls, tap "Conference call" to expand or collapse the participants, drop or make a participant private, and animate back to a normal call when someone leaves.
+- **Call waiting** - a second call slides in over the current one with its own wallpaper; attend it, swap between calls, or ignore it.
+- **Audio routing** - speaker toggle, earpiece/wired, and a Bluetooth device picker anchored to the Speaker button.
+- **Dual SIM** - choose which SIM places a call.
+- **Call notifications** - answer, decline, hang up, mute, and speaker actions; grouped missed calls with Call back and Message; conference calls show the participant names; no heads-up while the call screen is already visible.
+- **Contact accounts** - "Save to" picker on every edit screen (Google accounts or Phone), a default account in Settings, and moving contacts stored on the phone into a Google account (duplicates skipped).
+- **Wallpaper & profile sync** - the contact's profile circle uses the upper 60% of the call wallpaper, with a confirmation before enabling.
+- **Trash** - deleted contacts are backed up first (all data, photo, account, favourite, ringtone, wallpaper) and can be restored or deleted forever from the Recents menu. Items are purged after 30 days.
+- **Faster contact info page** - the call-details page shows only the 5 most recent calls across all of the contact's numbers, applied before the rows are composed.
+- **Simpler GPU modes** - Full, Reduced, and Minimum; the keypad's live blur now only runs in Full mode.
+- **Shared ranked search** between Keypad and Contacts.
+
+### Fixes
+
+- Fixed a crash when the full-screen call prompt appeared.
+- Answer no longer does nothing after opening the call from the incoming banner, and a fast double-tap can no longer end an answered call.
+- The on-hold bar no longer stays with a "Swap" action after a waiting call ends unanswered.
+- Ending a conference now disconnects calls that were part of it even after Telecom detached them, and leaves unrelated held calls alone.
+- Answer/decline/hang up from the notification or banner now fall back to Telecom when the call is unknown, and no longer dismiss the banner when the action failed.
+
+### Notes
+
+- Uses Glasmio for glass UI components.
+- Trash and the daily purge use WorkManager; the whole contact is saved in app-private storage before it is deleted.
+- Release APK is currently ~6 MB with trimmed symbol assets.
+- Call recording behavior depends on device/ROM/Android restrictions.
+
 ## v1.0.0 (2026-12-22)
 
 Fresh first public release.
