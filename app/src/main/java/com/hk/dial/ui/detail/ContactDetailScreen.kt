@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.hk.dial.data.calllog.CallLogEntry
+import com.hk.dial.data.blocking.BlockedNumberStore
 import com.hk.dial.data.contacts.ContactTrashStore
 import com.hk.dial.data.contacts.ContactWriter
 import com.hk.dial.data.contacts.ContactsRepository
@@ -152,6 +153,12 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
     val primaryNumber = displayNumbers.firstOrNull().orEmpty()
+    var blocked by remember(primaryNumber) { mutableStateOf(false) }
+    LaunchedEffect(primaryNumber) {
+        blocked = primaryNumber.isNotBlank() && withContext(Dispatchers.IO) {
+            BlockedNumberStore.isBlocked(context, primaryNumber)
+        }
+    }
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
 
     fun toggleFavourite() {
@@ -318,6 +325,28 @@ fun ContactDetailScreen(args: ContactDetailArgs, onBack: () -> Unit) {
                                     onClick = {},
                                     onLongClick = { copyNumber(number) },
                                 ),
+                            )
+                        }
+                    }
+
+                    if (primaryNumber.isNotBlank()) {
+                        Spacer(Modifier.height(16.dp))
+                        GlasmioGroupedList {
+                            GlasmioListRow(
+                                title = if (blocked) "Unblock number" else "Block number",
+                                subtitle = primaryNumber,
+                                systemName = if (blocked) "hand.raised.slash" else "hand.raised",
+                                titleColor = if (blocked) Color.Unspecified else DialCoral,
+                                showTopSeparator = false,
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            if (blocked) BlockedNumberStore.unblock(context, primaryNumber)
+                                            else BlockedNumberStore.block(context, primaryNumber)
+                                        }
+                                        blocked = !blocked
+                                    }
+                                },
                             )
                         }
                     }

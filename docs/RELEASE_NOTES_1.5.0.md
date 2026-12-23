@@ -11,6 +11,7 @@ This update is mostly about the call experience: one clean in-call layout, real 
 - **Call waiting.** A second call slides in over the current one with its own photo or wallpaper. Attend it, swap between the two, or ignore it and keep talking.
 - **Audio options.** The Speaker button toggles speaker directly; with a Bluetooth headset connected it opens a menu to pick speaker, earpiece or a specific Bluetooth device.
 - **Dual SIM.** Choose which SIM to use when placing a call.
+- **Block numbers.** Block a caller from their contact page, or add and remove numbers in Recents → More → Blocked numbers. Blocked callers are rejected before Dial rings.
 - **Proximity.** The screen turns off at your ear only while actually on an earpiece call, and stays on while a keypad, picker or menu is open.
 
 ## Notifications

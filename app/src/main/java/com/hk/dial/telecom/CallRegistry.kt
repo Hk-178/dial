@@ -8,6 +8,7 @@ import android.telecom.InCallService
 import android.telecom.PhoneAccountHandle
 import android.telecom.VideoProfile
 import android.util.Log
+import com.hk.dial.data.blocking.BlockedNumberStore
 import com.hk.dial.util.phoneCountryIso
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,8 @@ object CallRegistry {
     // Telecom detaches it, so End can still disconnect it.
     private val conferenceMembers = mutableSetOf<Call>()
     private val disconnectedLogged = mutableSetOf<Call>()
+    // Ringing calls already checked against the block list.
+    private val blockedRejected = mutableSetOf<Call>()
 
     fun attach(service: InCallService) {
         this.service = service
@@ -96,6 +99,7 @@ object CallRegistry {
         missedNotified.clear()
         conferenceMembers.clear()
         disconnectedLogged.clear()
+        blockedRejected.clear()
         service = null
     }
 
@@ -138,6 +142,7 @@ object CallRegistry {
         answeredCalls.remove(call)
         missedNotified.remove(call)
         disconnectedLogged.remove(call)
+        blockedRejected.remove(call)
         // A disconnected member no longer needs to be remembered; live ones stay.
         conferenceMembers.removeAll { member ->
             member.state == Call.STATE_DISCONNECTED && calls.none { it.call === member }
@@ -402,6 +407,22 @@ object CallRegistry {
             Log.w(TAG, "Call details unavailable; keeping the last snapshot")
             refreshUi()
             return
+        }
+        // A blocked caller never rings in Dial: reject before a snapshot or
+        // notification exists so nothing flashes on screen.
+        if (call.state == Call.STATE_RINGING &&
+            details.callDirection == Call.Details.DIRECTION_INCOMING &&
+            blockedRejected.add(call)
+        ) {
+            val context = service?.applicationContext
+            val number = details.handle?.schemeSpecificPart.orEmpty()
+            if (context != null && BlockedNumberStore.isBlocked(context, number)) {
+                Log.i(TAG, "Rejecting blocked call from $number")
+                runCatching { call.reject(false, null) }
+                    .onFailure { Log.e(TAG, "Could not reject blocked call", it) }
+                refreshUi()
+                return
+            }
         }
         val id = callIds.getOrPut(call) { nextCallId++ }
         val state = call.state

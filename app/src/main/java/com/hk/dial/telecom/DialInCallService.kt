@@ -31,7 +31,13 @@ class DialInCallService : InCallService() {
         val ringingIncoming = call.details?.callDirection == Call.Details.DIRECTION_INCOMING &&
             call.state == Call.STATE_RINGING
         if (ringingIncoming) {
-            if (CallNotifications.canPostNotifications(this)) {
+            val number = call.details?.handle?.schemeSpecificPart.orEmpty()
+            if (com.hk.dial.data.blocking.BlockedNumberStore.isBlocked(this, number)) {
+                // The registry rejects it; make sure nothing rings or pops first.
+                Log.i(TAG, "Blocked incoming call from $number")
+                IncomingCallOverlay.dismiss(this)
+                CallNotifications.incomingFullScreenIntent = false
+            } else if (CallNotifications.canPostNotifications(this)) {
                 prepareIncomingUi(call)
             } else {
                 // Without notification permission there is no ringing UI in the shade or

@@ -18,6 +18,7 @@ In-call overhaul, conference calling, contact accounts, and Trash.
 - **Faster contact info page** - the call-details page shows only the 5 most recent calls across all of the contact's numbers, applied before the rows are composed.
 - **Simpler GPU modes** - Full, Reduced, and Minimum; the keypad's live blur now only runs in Full mode.
 - **Shared ranked search** between Keypad and Contacts.
+- **Call blocking** - block a number from the contact info page, or manage the list in Recents → More → Blocked numbers. Blocked callers are rejected before they ring, with no overlay, notification or missed-call alert.
 
 ### Fixes
 

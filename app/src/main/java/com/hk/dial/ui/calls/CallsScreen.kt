@@ -146,6 +146,7 @@ fun CallsScreen(
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var showRecordings by rememberSaveable { mutableStateOf(false) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
+    var showBlocked by rememberSaveable { mutableStateOf(false) }
     val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             showRecordings = true
@@ -155,6 +156,7 @@ fun CallsScreen(
     }
     BackHandler(enabled = showRecordings) { showRecordings = false }
     BackHandler(enabled = showTrash) { showTrash = false }
+    BackHandler(enabled = showBlocked) { showBlocked = false }
 
     LaunchedEffect(state.selectionMode, state.selectedIds.size) {
         onSelectionChanged(
@@ -204,7 +206,7 @@ fun CallsScreen(
                             GlasmioMenu(
                                 expanded = menuOpen,
                                 onExpandedChange = { menuOpen = it },
-                                itemCount = 5,
+                                itemCount = 6,
                                 anchor = { open ->
                                     GlasmioIconButton(onClick = open) {
                                         SfIcon("ellipsis", contentDescription = "More options", size = 18.dp)
@@ -225,6 +227,7 @@ fun CallsScreen(
                                     },
                                     systemName = "mic.fill",
                                 )
+                                GlasmioMenuItem("Blocked numbers", { close(); showBlocked = true }, systemName = "hand.raised")
                                 GlasmioMenuItem("Trash", { close(); showTrash = true }, systemName = "trash")
                                 GlasmioMenuItem("Delete call history", { close(); /* V4b */ }, systemName = "trash", destructive = true)
                                 GlasmioMenuItem("Settings", { close(); onOpenSettings() }, systemName = "gearshape")
@@ -337,6 +340,13 @@ fun CallsScreen(
             exit = slideOutHorizontally { it } + fadeOut(tween(200)),
         ) {
             com.hk.dial.ui.detail.TrashScreen(onClose = { showTrash = false })
+        }
+        AnimatedVisibility(
+            visible = showBlocked,
+            enter = slideInHorizontally { it } + fadeIn(tween(240)),
+            exit = slideOutHorizontally { it } + fadeOut(tween(200)),
+        ) {
+            com.hk.dial.ui.detail.BlockedNumbersPage(onClose = { showBlocked = false })
         }
     }
 }
