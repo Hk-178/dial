@@ -64,6 +64,10 @@ object CallRegistry {
     private val missedNotified = mutableSetOf<Call>()
     private val connectTimes = mutableMapOf<Call, Long>()
     private val countryByAccount = mutableMapOf<PhoneAccountHandle?, String>()
+    // Every call that ever joined the current conference, kept even after
+    // Telecom detaches it, so End can still disconnect it.
+    private val conferenceMembers = mutableSetOf<Call>()
+    private val disconnectedLogged = mutableSetOf<Call>()
 
     fun attach(service: InCallService) {
         this.service = service
@@ -90,6 +94,8 @@ object CallRegistry {
         seenRinging.clear()
         answeredCalls.clear()
         missedNotified.clear()
+        conferenceMembers.clear()
+        disconnectedLogged.clear()
         service = null
     }
 
@@ -116,6 +122,7 @@ object CallRegistry {
 
     fun remove(call: Call) {
         val snapshot = calls.firstOrNull { it.call === call }
+        Log.i(TAG, "Drop: ${describe(call)}")
         maybeShowMissed(call, snapshot)
         callbacks.remove(call)?.let { callback ->
             try {
@@ -130,6 +137,11 @@ object CallRegistry {
         seenRinging.remove(call)
         answeredCalls.remove(call)
         missedNotified.remove(call)
+        disconnectedLogged.remove(call)
+        // A disconnected member no longer needs to be remembered; live ones stay.
+        conferenceMembers.removeAll { member ->
+            member.state == Call.STATE_DISCONNECTED && calls.none { it.call === member }
+        }
         refreshUi()
     }
 
@@ -199,13 +211,70 @@ object CallRegistry {
         }
     }
 
-    /** Disconnects [call]; returns false when Telecom rejected the request. */
-    fun end(call: Call): Boolean = try {
-        call.disconnect()
-        true
-    } catch (t: Throwable) {
-        Log.e(TAG, "disconnect failed", t)
-        false
+    /**
+     * Disconnects [call]. When it is (or was) part of a conference, every
+     * remembered member still live is disconnected too - even one Telecom has
+     * already detached - while unrelated held calls are left alone.
+     * Returns false when Telecom rejected disconnecting [call] itself.
+     */
+    fun end(call: Call): Boolean {
+        val inConference = conferenceMembers.contains(call) ||
+            runCatching {
+                call.parent != null ||
+                    call.children.isNotEmpty() ||
+                    call.details?.hasProperty(Call.Details.PROPERTY_CONFERENCE) == true
+            }.getOrDefault(false)
+        val targets = linkedSetOf<Call>()
+        targets += call
+        if (inConference) {
+            conferenceMembers.filterTo(targets) { it.isLive() }
+            runCatching { call.parent }.getOrNull()?.let { if (it.isLive()) targets += it }
+            runCatching { call.children }.getOrNull()?.forEach { if (it.isLive()) targets += it }
+        }
+        Log.i(TAG, "End: ${describe(call)} conference=$inConference targets=${targets.map { describe(it) }}")
+        var primaryOk = false
+        targets.forEach { target ->
+            try {
+                target.disconnect()
+                if (target === call) primaryOk = true
+            } catch (t: Throwable) {
+                Log.e(TAG, "disconnect failed for ${describe(target)}", t)
+            }
+        }
+        return primaryOk
+    }
+
+    private fun Call.isLive(): Boolean =
+        state != Call.STATE_DISCONNECTED && state != Call.STATE_DISCONNECTING
+
+    /** Compact call identity for the conference/End logs. */
+    private fun describe(call: Call): String {
+        val details = runCatching { call.details }.getOrNull()
+        val parent = runCatching { call.parent }.getOrNull()
+        val children = runCatching { call.children }.getOrNull().orEmpty()
+        val cause = details?.disconnectCause
+        return buildString {
+            append("call#").append(callIds[call] ?: -1)
+            append(" state=").append(stateName(call.state))
+            append(" parent=").append(parent?.let { callIds[it] ?: -1 } ?: "none")
+            append(" children=").append(children.map { callIds[it] ?: -1 })
+            append(" conference=").append(details?.hasProperty(Call.Details.PROPERTY_CONFERENCE) == true)
+            if (cause != null) append(" cause=").append(cause.code).append('/').append(cause.label)
+        }
+    }
+
+    private fun stateName(state: Int): String = when (state) {
+        Call.STATE_NEW -> "NEW"
+        Call.STATE_DIALING -> "DIALING"
+        Call.STATE_RINGING -> "RINGING"
+        Call.STATE_HOLDING -> "HOLDING"
+        Call.STATE_ACTIVE -> "ACTIVE"
+        Call.STATE_DISCONNECTED -> "DISCONNECTED"
+        Call.STATE_CONNECTING -> "CONNECTING"
+        Call.STATE_DISCONNECTING -> "DISCONNECTING"
+        Call.STATE_SELECT_PHONE_ACCOUNT -> "SELECT_ACCOUNT"
+        Call.STATE_AUDIO_PROCESSING -> "AUDIO_PROCESSING"
+        else -> state.toString()
     }
 
     fun selectPhoneAccount(call: TelecomCall, account: PhoneAccountHandle) {
@@ -241,6 +310,11 @@ object CallRegistry {
     }
 
     fun merge(first: Call, second: Call) {
+        // Both sides are remembered before Telecom merges them, so a later End
+        // reaches them even if the conference is torn down and they detach.
+        conferenceMembers += first
+        conferenceMembers += second
+        Log.i(TAG, "Merge: first[${describe(first)}] second[${describe(second)}]")
         try {
             first.conference(second)
         } catch (t: Throwable) {
@@ -357,8 +431,17 @@ object CallRegistry {
             childIds = children.map { callIds.getOrPut(it) { nextCallId++ } },
         )
         calls = (calls.filter { it.call !== call } + snapshot).sortedBy { it.creationTime }
+        // Remember everyone attached to a conference so End can reach them later.
+        if (parent != null || children.isNotEmpty()) {
+            conferenceMembers += call
+            if (parent != null) conferenceMembers += parent
+            conferenceMembers += children
+        }
         if (snapshot.incoming && state == Call.STATE_RINGING) seenRinging += call
         if (state == Call.STATE_ACTIVE) answeredCalls += call
+        if ((state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) && disconnectedLogged.add(call)) {
+            Log.i(TAG, "Disconnecting: ${describe(call)}")
+        }
         maybeShowMissed(call, snapshot)
         refreshUi()
     }

@@ -224,7 +224,25 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     var stableBackgroundNumber by remember { mutableStateOf(call.number) }
     var lastConnectedAt by remember { mutableStateOf(call.connectedAt) }
     LaunchedEffect(call.connectedAt) { if (call.connectedAt != null) lastConnectedAt = call.connectedAt }
-    LaunchedEffect(backgroundCall) { if (backgroundCall != null) transitionBackgroundCall = backgroundCall }
+    // A call arriving during a call gets the incoming caller's wallpaper and
+    // slides its header in instead of popping over the ongoing call.
+    LaunchedEffect(ringing, call.number) { if (ringing) stableBackgroundNumber = call.number }
+    val incomingSlide = remember { Animatable(1f) }
+    LaunchedEffect(ringing) {
+        if (ringing) {
+            incomingSlide.snapTo(0f)
+            if (gpuMode.minimalAnimations) incomingSlide.snapTo(1f)
+            else incomingSlide.animateTo(1f, morphSpec(gpuMode))
+        } else {
+            incomingSlide.snapTo(1f)
+        }
+    }
+    LaunchedEffect(backgroundCall, conference) {
+        // Keep the last caller only during a conference transition; a waiting
+        // call that ends unanswered must clear the bar, not stay as "Swap".
+        if (backgroundCall != null) transitionBackgroundCall = backgroundCall
+        else if (!conference) transitionBackgroundCall = null
+    }
     LaunchedEffect(conferenceParticipants) {
         if (conferenceParticipants.isNotEmpty()) transitionParticipants = conferenceParticipants
     }
@@ -631,6 +649,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 },
                 showIncomingHeader = ringing || dialing || selectingAccount || answerMorph.value < 1f,
                 answerProgress = answerMorph.value,
+                incomingSlide = incomingSlide.value,
                 conference = conference,
                 conferenceProgress = conferenceMorph.value,
                 participants = conferenceParticipants,
@@ -1325,6 +1344,7 @@ private fun CallLayout(
     headerLabel: String,
     showIncomingHeader: Boolean,
     answerProgress: Float,
+    incomingSlide: Float,
     conference: Boolean,
     conferenceProgress: Float,
     participants: List<TelecomCall>,
@@ -1362,6 +1382,7 @@ private fun CallLayout(
     val invertedC = 1f - c
     val spread = 74.dp
     val morphAlpha = a * invertedC
+    val slide = incomingSlide.coerceIn(0f, 1f)
     val visibleParticipants = participants.ifEmpty { fallbackParticipants }
 
     PercentLayout(
@@ -1376,8 +1397,8 @@ private fun CallLayout(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(top = 18.dp, start = 24.dp, end = 24.dp)
-                        .alpha(invertedA)
-                        .graphicsLayer { translationY = -a * 36.dp.toPx() },
+                        .alpha(invertedA * slide)
+                        .graphicsLayer { translationY = (36.dp * -a + 60.dp * (1f - slide)).toPx() },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     DialText(
