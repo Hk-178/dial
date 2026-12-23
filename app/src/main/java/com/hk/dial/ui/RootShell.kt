@@ -469,6 +469,9 @@ fun RootShell(
                     }
                 }
 
+                // App-open update check (when auto-check is on), same sheet as Settings.
+                com.hk.dial.ui.settings.AutoUpdatePrompt()
+
                 // Hosted here (inside GlasmioBackdropHost) so the glass alert can use the backdrop.
                 if (showFullScreenPrompt) {
                     LaunchedEffect(Unit) { callPrefs.edit().putBoolean("full_screen_prompt_shown", true).apply() }

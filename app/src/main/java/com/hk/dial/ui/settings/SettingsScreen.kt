@@ -16,8 +16,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,7 +48,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.hk.dial.R
 import com.hk.dial.data.contacts.ContactAccount
@@ -693,21 +700,6 @@ fun SettingsScreen(onBack: () -> Unit) {
         ),
     )
 
-    LaunchedEffect(Unit) {
-        if (UpdateChecker.autoCheckEnabled(context)) {
-            // Silent check; only surface sheet when an update exists.
-            when (val result = UpdateChecker.checkForUpdates(context)) {
-                is UpdateCheckResult.UpdateAvailable -> {
-                    updateState = UpdateState.Available(result.info, UpdateChecker.currentVersionName(context))
-                    downloadedApk = null
-                    downloadProgress = 0f
-                    downloading = false
-                    showUpdateSheet = true
-                }
-                else -> Unit
-            }
-        }
-    }
 }
 
 @Composable
@@ -878,16 +870,20 @@ private fun UpdateSheet(
                 is UpdateState.Available -> {
                     DialText(
                         "Dial ${state.info.latestVersion}",
-                        style = IosTypography.headline,
+                        style = IosTypography.title1,
                         color = colors.content,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                     )
-                    Spacer(Modifier.height(4.dp))
                     DialText(
                         "Current version: ${state.current}",
                         style = IosTypography.footnote,
                         color = colors.secondaryContent,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(16.dp))
                     DialText("Release notes", style = IosTypography.subheadline, color = colors.content)
                     Spacer(Modifier.height(8.dp))
                     Column(
@@ -963,6 +959,68 @@ private fun UpdateSheet(
     }
 }
 
+/**
+ * Checks for an update when the app opens (only when auto-check is on) and
+ * shows the same update sheet Settings uses. Dismissing it leaves the app as-is.
+ */
+@Composable
+fun AutoUpdatePrompt() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var downloadedApk by remember { mutableStateOf<File?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (!UpdateChecker.autoCheckEnabled(context)) return@LaunchedEffect
+        when (val result = UpdateChecker.checkForUpdates(context)) {
+            is UpdateCheckResult.UpdateAvailable ->
+                state = UpdateState.Available(result.info, UpdateChecker.currentVersionName(context))
+            else -> Unit
+        }
+    }
+
+    if (state is UpdateState.Available) {
+        UpdateSheet(
+            state = state,
+            downloading = downloading,
+            downloadProgress = downloadProgress,
+            downloadedApk = downloadedApk,
+            onDismiss = { if (!downloading) state = UpdateState.Idle },
+            onDownload = { info ->
+                val url = info.downloadUrl
+                if (url.isNullOrBlank()) {
+                    Toast.makeText(context, "No APK found in this release", Toast.LENGTH_SHORT).show()
+                    return@UpdateSheet
+                }
+                if (downloading) return@UpdateSheet
+                downloading = true
+                downloadProgress = 0f
+                downloadedApk = null
+                scope.launch {
+                    val result = runCatching {
+                        UpdateChecker.downloadUpdateApk(context, url, info.latestVersion) { downloadProgress = it }
+                    }
+                    downloading = false
+                    result.onSuccess { downloadedApk = it }
+                        .onFailure { Toast.makeText(context, it.message ?: "Download failed", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onInstall = { file ->
+                if (!UpdateChecker.canInstallPackages(context)) {
+                    Toast.makeText(context, "Allow Dial to install apps from this source", Toast.LENGTH_LONG).show()
+                    UpdateChecker.openInstallPermissionSettings(context)
+                } else {
+                    runCatching { UpdateChecker.installApk(context, file) }
+                        .onFailure { Toast.makeText(context, "Could not open installer", Toast.LENGTH_SHORT).show() }
+                }
+            },
+        )
+    }
+}
+
+/** Small markdown subset used by GitHub release notes: headings, lists, quotes and bold. */
 @Composable
 private fun ReleaseNotesText(markdown: String) {
     val colors = LocalGlassColors.current
@@ -970,37 +1028,72 @@ private fun ReleaseNotesText(markdown: String) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         lines.forEach { raw ->
             val line = raw.trimEnd()
+            val trimmed = line.trimStart()
             when {
                 line.isBlank() -> Spacer(Modifier.height(2.dp))
                 line.startsWith("# ") -> DialText(
-                    line.removePrefix("# ").trim(),
-                    style = IosTypography.headline,
+                    inlineMarkdown(line.removePrefix("# ").trim()),
+                    style = IosTypography.title2,
                     color = colors.content,
                 )
                 line.startsWith("## ") -> DialText(
-                    line.removePrefix("## ").trim(),
+                    inlineMarkdown(line.removePrefix("## ").trim()),
                     style = IosTypography.headline,
                     color = colors.content,
                 )
                 line.startsWith("### ") -> DialText(
-                    line.removePrefix("### ").trim(),
+                    inlineMarkdown(line.removePrefix("### ").trim()),
                     style = IosTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.content,
                 )
-                line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") -> {
-                    val body = line.trimStart().removePrefix("- ").removePrefix("* ").trim()
+                trimmed.startsWith(">") -> {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(vertical = 2.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(colors.secondaryContent.copy(alpha = 0.6f)),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        DialText(
+                            inlineMarkdown(trimmed.removePrefix(">").trim()),
+                            style = IosTypography.body,
+                            color = colors.secondaryContent,
+                        )
+                    }
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    val body = trimmed.removePrefix("- ").removePrefix("* ").trim()
                     Row(Modifier.fillMaxWidth()) {
                         DialText("•", style = IosTypography.body, color = colors.secondaryContent)
                         Spacer(Modifier.width(8.dp))
-                        DialText(body.replace("**", ""), style = IosTypography.body, color = colors.secondaryContent)
+                        DialText(inlineMarkdown(body), style = IosTypography.body, color = colors.secondaryContent)
                     }
                 }
                 else -> DialText(
-                    line.replace("**", ""),
+                    inlineMarkdown(line),
                     style = IosTypography.body,
                     color = colors.secondaryContent,
                 )
             }
+        }
+    }
+}
+
+/** Renders `**bold**` spans and leaves the rest of the text as-is. */
+private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
+    val parts = text.split("**")
+    parts.forEachIndexed { index, part ->
+        if (index % 2 == 1) {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(part) }
+        } else {
+            append(part)
         }
     }
 }
