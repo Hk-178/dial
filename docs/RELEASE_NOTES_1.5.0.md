@@ -1,5 +1,7 @@
 # Dial 1.5.0
 
+> **Updating:** if the update doesn't install over your current version, uninstall the previous version of Dial first, then install 1.5.0.
+
 This update is mostly about the call experience: one clean in-call layout, real conference calling, call waiting, contact accounts, and a Trash for deleted contacts.
 
 ## Calls
