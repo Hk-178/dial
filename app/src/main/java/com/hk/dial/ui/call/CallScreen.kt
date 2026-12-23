@@ -446,7 +446,8 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        val contentBlur = if (keypadOpen && !gpuMode.minimalAnimations) 10.dp else 0.dp
+        // Live keypad blur is a Full-only effect; Reduced and Minimum skip it.
+        val contentBlur = if (keypadOpen && !gpuMode.disableBackdropCapture) 10.dp else 0.dp
         Box(
             Modifier
                 .fillMaxSize()
