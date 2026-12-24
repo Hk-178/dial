@@ -10,7 +10,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache-2.0" /></a>
-  <a href="https://github.com/Hk-178/dial/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/Hk-178/dial?display_name=tag" alt="Release" /></a>
+  <a href="https://github.com/Hk-178/dial/releases/latest"><img src="https://img.shields.io/github/v/release/Hk-178/dial?display_name=tag" alt="Release" /></a>
+  <a href="https://github.com/Hk-178/dial/releases"><img src="https://img.shields.io/github/downloads/Hk-178/dial/total" alt="Downloads" /></a>
   <img src="https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&logoColor=white" alt="Android 12+" />
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin Jetpack Compose" />
   <img src="https://img.shields.io/badge/UI-Glasmio-black" alt="Glasmio UI" />
