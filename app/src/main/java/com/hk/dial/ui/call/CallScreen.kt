@@ -278,7 +278,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 recordEnabled = call.state == Call.STATE_ACTIVE,
                 speakerActive = CallRegistry.audioRoute == CallAudioState.ROUTE_SPEAKER,
                 showButtons = !keypadOpen,
-                showControls = !dialing && !selectingAccount,
+                showControls = !ringing,
                 onMute = { CallRegistry.mute(!muted) },
                 onRecord = recordingState::toggle,
                 moreExpanded = moreOpen,
