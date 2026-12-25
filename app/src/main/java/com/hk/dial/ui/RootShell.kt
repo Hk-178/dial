@@ -155,8 +155,9 @@ fun RootShell(
     val activeCall = CallRegistry.displayedCall()
     LaunchedEffect(tab, resumed, missedNewCount, activeCall, detail, showSettings) {
         val recentsVisible = tab == DialTab.Recents && detail == null && !showSettings && activeCall == null
-        if (resumed && recentsVisible && missedNewCount > 0) {
-            callLogRepo.markMissedNewAsRead()
+        if (resumed && recentsVisible) {
+            CallNotifications.cancelSystemMissedNotification(context)
+            if (missedNewCount > 0) callLogRepo.markMissedNewAsRead()
         }
     }
     val compactProgress = remember { mutableStateOf(0f) }

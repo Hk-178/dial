@@ -63,6 +63,14 @@
             android:name=".telecom.IncomingCallActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".telecom.MissedCallNotificationReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.action.SHOW_MISSED_CALLS_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".telecom.DialInCallService"
             android:exported="true"

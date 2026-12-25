@@ -241,6 +241,10 @@ object CallNotifications {
     /** Clears every missed-call notification; called when Recents is opened. */
     fun clearMissed(context: Context) = CallNotificationMissed.clearMissed(context)
 
+    /** Cancels Telecom's system missed-call notification only when Recents is visible. */
+    fun cancelSystemMissedNotification(context: Context) =
+        CallNotificationMissed.cancelSystemMissedNotification(context)
+
 
     fun canPostNotifications(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

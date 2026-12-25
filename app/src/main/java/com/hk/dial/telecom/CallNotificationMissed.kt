@@ -6,8 +6,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
-import android.os.Handler
-import android.os.Looper
 import android.text.format.DateUtils
 import android.util.Log
 import com.hk.dial.MainActivity
@@ -39,36 +37,21 @@ internal object CallNotificationMissed {
         missed.getOrPut(key) { mutableListOf() }.add(MissedEntry(name, System.currentTimeMillis()))
         // Only the number that just missed is rebuilt; the others stay untouched.
         postMissedNumber(app, key)
-        // Telecom posts its own missed-call notification; ours supersedes it.
-        cancelSystemMissedNotification(app)
     }
 
-    /**
-     * Removes Telecom's generic missed-call notification so it doesn't duplicate Dial's.
-     * Telecom posts it around the same time as the disconnect callback, so retry.
-     */
-    private fun cancelSystemMissedNotification(context: Context) {
-        val handler = Handler(Looper.getMainLooper())
-        val attempt = object : Runnable {
-            private var tries = 0
-            override fun run() {
-                val telecom = context.getSystemService(android.telecom.TelecomManager::class.java)
-                if (telecom == null) {
-                    Log.e(TAG, "TelecomManager unavailable; cannot clear its missed-call notification")
-                    return
-                }
-                try {
-                    telecom.cancelMissedCallsNotification()
-                    Log.i(TAG, "Cancelled Telecom's missed-call notification (attempt ${tries + 1})")
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Could not cancel Telecom's missed-call notification", t)
-                    return
-                }
-                tries++
-                if (tries < 2) handler.postDelayed(this, 1500)
-            }
+    /** Removes Telecom's missed-call notification when Recents is actually visible. */
+    fun cancelSystemMissedNotification(context: Context) {
+        val telecom = context.getSystemService(android.telecom.TelecomManager::class.java)
+        if (telecom == null) {
+            Log.e(TAG, "TelecomManager unavailable; cannot clear its missed-call notification")
+            return
         }
-        handler.postDelayed(attempt, 500)
+        try {
+            telecom.cancelMissedCallsNotification()
+            Log.i(TAG, "Cancelled Telecom's missed-call notification")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not cancel Telecom's missed-call notification", t)
+        }
     }
 
     /** Removes a number's missed entry and notification (delete intent, call back, message). */
