@@ -93,9 +93,14 @@ fun RootShell(
     keypadNumberRequest: MutableState<String?>? = null,
 ) {
     val context = LocalContext.current
+    var resumed by remember { mutableStateOf(false) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        resumed = true
         com.hk.dial.data.contacts.ContactsRepository.get(context).requestRefresh()
         com.hk.dial.data.calllog.CallLogRepository.get(context).requestRefresh()
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+        resumed = false
     }
     var tab by rememberSaveable { mutableStateOf(DialTab.Keypad) }
     // One-time prompt when the OS hasn't granted full-screen intent access.
@@ -147,8 +152,10 @@ fun RootShell(
 
     val callLogRepo = remember { CallLogRepository.get(context) }
     val missedNewCount by callLogRepo.missedNewCount.collectAsState()
-    LaunchedEffect(tab) {
-        if (tab == DialTab.Recents) {
+    val activeCall = CallRegistry.displayedCall()
+    LaunchedEffect(tab, resumed, missedNewCount, activeCall, detail, showSettings) {
+        val recentsVisible = tab == DialTab.Recents && detail == null && !showSettings && activeCall == null
+        if (resumed && recentsVisible && missedNewCount > 0) {
             callLogRepo.markMissedNewAsRead()
         }
     }

@@ -294,10 +294,9 @@ class CallLogRepository private constructor(appContext: Context) {
     companion object {
         private val MISSED_TYPE_ARGS = arrayOf(
             CallLog.Calls.MISSED_TYPE.toString(),
-            CallLog.Calls.REJECTED_TYPE.toString(),
         )
         private const val MISSED_NEW_SELECTION =
-            "${CallLog.Calls.NEW} = 1 AND (${CallLog.Calls.TYPE} = ? OR ${CallLog.Calls.TYPE} = ?)"
+            "${CallLog.Calls.NEW} = 1 AND ${CallLog.Calls.TYPE} = ?"
 
         @Volatile
         private var instance: CallLogRepository? = null
