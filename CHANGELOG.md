@@ -6,10 +6,10 @@ Bug fixes and performance improvements.
 
 ### Fixes
 
-- **Outgoing calls** - mute, speaker, keypad and more controls now show while an outgoing call is dialing or connecting (incoming calls still show only Answer and Decline).
-- **Missed-call badge** - the Recents badge counts only new missed calls (not rejected calls) and clears only when Recents is actually visible in the foreground.
-- **Missed-call notifications** - Dial now owns missed-call notifications to avoid duplicate system notifications.
-- **End call** - pressing End is tied to the specific call, so ending one call doesn't lock the screen for a different call. The screen stays until that call disconnects.
+- **Outgoing calls** - mute, speaker, keypad and more controls now show while an outgoing call is dialing or connecting.
+- **Missed-call badge** - the Recents badge shows new missed calls and clears when Recents is visible while Dial is in the foreground (including missed calls that arrive while you're already on Recents).
+- **Missed-call notifications** - Dial handles missed-call notifications to avoid duplicate system notifications.
+- **End call** - fixed an issue where ending a call could sometimes lock the call screen.
 
 ### Performance
 
