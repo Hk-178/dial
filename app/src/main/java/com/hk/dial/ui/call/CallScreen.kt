@@ -140,12 +140,8 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     var pressedDigit by remember { mutableStateOf<Char?>(null) }
     var pressedAt by remember { mutableStateOf(0L) }
     var dtmfStopJob by remember { mutableStateOf<Job?>(null) }
-    var recording by remember { mutableStateOf(false) }
-    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var recordingStart by remember { mutableStateOf(0L) }
-    var recordingUri by remember { mutableStateOf<Uri?>(null) }
-    var recordingFd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
-    var autoRecordAttempted by remember { mutableStateOf(false) }
+    val recordingState = rememberCallRecording(context, call.number, active)
+    val recording = recordingState.recording
     var showRolePrompt by remember { mutableStateOf(false) }
     var speakerMenuOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
@@ -298,10 +294,6 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
         onDispose {
             DialTonePlayer.stop()
             if (!newCallMode) runCatching { CallRegistry.stopDtmf(call.call) }
-            runCatching { recorder?.stop() }
-            runCatching { recorder?.release() }
-            runCatching { recordingFd?.close() }
-            CallRecordingStore.discard(context, recordingUri)
         }
     }
 
@@ -347,110 +339,6 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
             pressedDigit = null
             DialTonePlayer.stop()
             if (!newCallMode) CallRegistry.stopDtmf(call.call)
-        }
-    }
-
-    fun stopRecording() {
-        val activeRecorder = recorder ?: return
-        runCatching { activeRecorder.stop() }
-        runCatching { activeRecorder.release() }
-        runCatching { recordingFd?.close() }
-        val duration = (SystemClock.elapsedRealtime() - recordingStart).coerceAtLeast(0)
-        recorder = null
-        recordingFd = null
-        recording = false
-        recordingStart = 0L
-        recordingUri?.let { CallRecordingStore.finalize(context, it, duration) }
-        recordingUri = null
-        Toast.makeText(context, "Recording saved to Recordings", Toast.LENGTH_SHORT).show()
-    }
-
-    fun startRecording() {
-        val uri = CallRecordingStore.createPending(context, call.number)
-        if (uri == null) {
-            Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val descriptor = CallRecordingStore.openForWrite(context, uri)
-        if (descriptor == null) {
-            CallRecordingStore.discard(context, uri)
-            Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
-            return
-        }
-        recordingFd = descriptor
-        fun tryStart(source: Int, fd: ParcelFileDescriptor): MediaRecorder {
-            return MediaRecorder(context).apply {
-                setAudioSource(source)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setOutputFile(fd.fileDescriptor)
-                prepare()
-                start()
-            }
-        }
-
-        val started = runCatching { tryStart(MediaRecorder.AudioSource.VOICE_RECOGNITION, descriptor) }
-            .recoverCatching {
-                runCatching { descriptor.close() }
-                val fd2 = CallRecordingStore.openForWrite(context, uri)
-                    ?: throw IllegalStateException("Could not reopen recording file")
-                recordingFd = fd2
-                tryStart(MediaRecorder.AudioSource.MIC, fd2)
-            }
-        if (started.isSuccess) {
-            recorder = started.getOrNull()
-            recordingUri = uri
-            recordingStart = SystemClock.elapsedRealtime()
-            recording = true
-            Toast.makeText(context, "Recording started", Toast.LENGTH_SHORT).show()
-        } else {
-            runCatching { recordingFd?.close() }
-            CallRecordingStore.discard(context, uri)
-            recordingUri = null
-            recordingFd = null
-            Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val recordPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        when {
-            result[Manifest.permission.RECORD_AUDIO] != true ->
-                Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_SHORT).show()
-            CallRecordingStore.storagePermissions().any { result[it] != true } ->
-                Toast.makeText(context, "Storage permission is needed to save recordings", Toast.LENGTH_SHORT).show()
-            else -> startRecording()
-        }
-    }
-
-    fun toggleRecording() {
-        if (recording) {
-            stopRecording()
-            return
-        }
-        when {
-            !CallRecordingStore.hasMicrophonePermission(context) -> {
-                Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_SHORT).show()
-                recordPermissions.launch(
-                    arrayOf(Manifest.permission.RECORD_AUDIO, *CallRecordingStore.storagePermissions())
-                )
-            }
-            !CallRecordingStore.hasStoragePermission(context) -> {
-                Toast.makeText(context, "Storage permission is needed to save recordings", Toast.LENGTH_SHORT).show()
-                recordPermissions.launch(CallRecordingStore.storagePermissions())
-            }
-            else -> startRecording()
-        }
-    }
-
-    val autoRecordEnabled = remember {
-        context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE).getBoolean("auto_record_calls", false)
-    }
-    LaunchedEffect(active, autoRecordEnabled) {
-        if (active && autoRecordEnabled && !recording && !autoRecordAttempted) {
-            autoRecordAttempted = true
-            if (CallRecordingStore.hasMicrophonePermission(context) && CallRecordingStore.hasStoragePermission(context)) {
-                startRecording()
-            }
         }
     }
 
@@ -557,7 +445,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 showButtons = !keypadOpen,
                 showControls = !dialing && !selectingAccount,
                 onMute = { CallRegistry.mute(!muted) },
-                onRecord = ::toggleRecording,
+                onRecord = recordingState::toggle,
                 moreExpanded = moreOpen,
                 onMoreExpandedChange = { moreOpen = it },
                 moreItems = moreItems,
@@ -575,7 +463,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                         if (ringing && !answerCommitted) {
                             CallRegistry.decline(call.call)
                         } else {
-                            stopRecording()
+                            recordingState.stop()
                             CallRegistry.end(call.call)
                         }
                         onDismiss()
@@ -619,7 +507,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 onCall = { if (entered.isNotBlank()) addNumber(entered) else closeKeypad() },
                 onOpenContacts = { showContactPicker = true },
                 onEndCall = {
-                    stopRecording()
+                    recordingState.stop()
                     CallRegistry.end(call.call)
                     onDismiss()
                 },
