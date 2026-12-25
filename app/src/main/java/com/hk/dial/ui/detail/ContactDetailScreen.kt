@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.ContactsContract
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.AnimatedVisibility
@@ -627,12 +626,7 @@ private fun messageNumber(context: Context, number: String) {
 }
 
 private fun addToContacts(context: Context, number: String) {
-    if (number.isBlank()) return
-    val intent = Intent(ContactsContract.Intents.Insert.ACTION)
-        .setType(ContactsContract.RawContacts.CONTENT_TYPE)
-        .putExtra(ContactsContract.Intents.Insert.PHONE, number)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
+    com.hk.dial.util.openAddContact(context, number)
 }
 
 /** Shares a real .vcf attachment through the app's FileProvider (plus text fallback). */

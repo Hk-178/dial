@@ -296,9 +296,7 @@ class ContactsRepository private constructor(appContext: Context) {
         )?.use { cursor ->
             val numCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
             while (cursor.moveToNext()) {
-                val clean = (if (numCol >= 0) cursor.getString(numCol).orEmpty() else "").trim()
-                if (clean.isEmpty()) continue
-                if (numbers.none { sameNumber(it, clean, country) }) numbers += clean
+                addNumberDedup(numbers, if (numCol >= 0) cursor.getString(numCol).orEmpty() else "", country)
             }
         }
         return numbers
@@ -324,14 +322,17 @@ class ContactsRepository private constructor(appContext: Context) {
                 while (cursor.moveToNext()) {
                     val id = if (idCol >= 0) cursor.getLong(idCol) else continue
                     val number = if (numCol >= 0) cursor.getString(numCol).orEmpty() else continue
-                    val clean = number.trim()
-                    if (clean.isEmpty()) continue
-                    val list = map.getOrPut(id) { mutableListOf() }
-                    if (list.none { sameNumber(it, clean, country) }) list += clean
+                    addNumberDedup(map.getOrPut(id) { mutableListOf() }, number, country)
                 }
             }
         }
         return map
+    }
+
+    private fun addNumberDedup(list: MutableList<String>, raw: String, country: String) {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return
+        if (list.none { sameNumber(it, clean, country) }) list += clean
     }
 
     private fun buildNumberIndex(contacts: List<Contact>): Map<String, Long> {

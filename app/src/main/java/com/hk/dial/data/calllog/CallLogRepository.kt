@@ -275,11 +275,8 @@ class CallLogRepository private constructor(appContext: Context) {
                     resolver.update(
                         CallLog.Calls.CONTENT_URI,
                         values,
-                        "${CallLog.Calls.NEW} = 1 AND (${CallLog.Calls.TYPE} = ? OR ${CallLog.Calls.TYPE} = ?)",
-                        arrayOf(
-                            CallLog.Calls.MISSED_TYPE.toString(),
-                            CallLog.Calls.REJECTED_TYPE.toString(),
-                        ),
+                        MISSED_NEW_SELECTION,
+                        MISSED_TYPE_ARGS,
                     )
                 }
             }.getOrDefault(0)
@@ -289,14 +286,19 @@ class CallLogRepository private constructor(appContext: Context) {
 
     private fun queryMissedNewCount(): Int {
         val projection = arrayOf(CallLog.Calls._ID)
-        val selection = "${CallLog.Calls.NEW} = 1 AND (${CallLog.Calls.TYPE} = ? OR ${CallLog.Calls.TYPE} = ?)"
-        val args = arrayOf(CallLog.Calls.MISSED_TYPE.toString(), CallLog.Calls.REJECTED_TYPE.toString())
         return runCatching {
-            resolver.query(CallLog.Calls.CONTENT_URI, projection, selection, args, null)?.use { it.count } ?: 0
+            resolver.query(CallLog.Calls.CONTENT_URI, projection, MISSED_NEW_SELECTION, MISSED_TYPE_ARGS, null)?.use { it.count } ?: 0
         }.getOrDefault(0)
     }
 
     companion object {
+        private val MISSED_TYPE_ARGS = arrayOf(
+            CallLog.Calls.MISSED_TYPE.toString(),
+            CallLog.Calls.REJECTED_TYPE.toString(),
+        )
+        private const val MISSED_NEW_SELECTION =
+            "${CallLog.Calls.NEW} = 1 AND (${CallLog.Calls.TYPE} = ? OR ${CallLog.Calls.TYPE} = ?)"
+
         @Volatile
         private var instance: CallLogRepository? = null
 

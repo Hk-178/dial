@@ -21,8 +21,8 @@ data class CallLogEntry(
     val matchKey: String = "",
     val isNew: Boolean = false,
 ) {
-    val isMissed: Boolean get() = type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE
-    val isOutgoing: Boolean get() = type == CallLog.Calls.OUTGOING_TYPE
+    val isMissed: Boolean get() = isMissedCallType(type)
+    val isOutgoing: Boolean get() = isOutgoingCallType(type)
     val isIncoming: Boolean get() = type == CallLog.Calls.INCOMING_TYPE
     val isVideo: Boolean get() = features and CallLog.Calls.FEATURES_VIDEO != 0
     val isWifi: Boolean get() = features and CallLog.Calls.FEATURES_WIFI != 0
@@ -45,6 +45,11 @@ data class CallGroup(
     val entryIds: List<Long>,
     val countryIso: String = "",
 ) {
-    val isMissed: Boolean get() = type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE
-    val isOutgoing: Boolean get() = type == CallLog.Calls.OUTGOING_TYPE
+    val isMissed: Boolean get() = isMissedCallType(type)
+    val isOutgoing: Boolean get() = isOutgoingCallType(type)
 }
+
+fun isMissedCallType(type: Int): Boolean =
+    type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE
+
+fun isOutgoingCallType(type: Int): Boolean = type == CallLog.Calls.OUTGOING_TYPE

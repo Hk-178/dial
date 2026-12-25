@@ -748,11 +748,7 @@ private fun copyNumber(context: Context, number: String) {
 }
 
 private fun openNewContact(context: Context, number: String) {
-    val intent = android.content.Intent(android.content.Intent.ACTION_INSERT)
-        .setType("vnd.android.cursor.dir/contact")
-        .putExtra("phone", number)
-        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
+    com.hk.dial.util.openAddContact(context, number)
 }
 
 
