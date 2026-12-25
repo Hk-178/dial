@@ -2,6 +2,7 @@ package com.hk.dial.ui.calls
 
 import com.hk.dial.ui.components.DialText as Text
 import android.media.MediaPlayer
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -11,6 +12,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -35,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.hk.dial.data.recordings.CallRecordingStore
@@ -139,6 +146,50 @@ internal fun RecordingsPage(onClose: () -> Unit) {
         }
     }
 
+    fun seek(item: Recording, fraction: Float) {
+        val f = fraction.coerceIn(0f, 1f)
+        val existing = player
+        if (playingUri == item.uri && existing != null) {
+            val dur = runCatching { existing.duration }.getOrDefault(playerDuration).coerceAtLeast(1)
+            val target = (dur * f).toInt()
+            runCatching { existing.seekTo(target) }
+            position = target
+            if (!isPlaying) {
+                // Keep paused; user can press play. But if it was completed, stay paused at seek point.
+            }
+            return
+        }
+        // Not active: start this recording and seek when prepared.
+        runCatching { player?.stop() }
+        runCatching { player?.release() }
+        val media = MediaPlayer()
+        player = media
+        playingUri = item.uri
+        position = 0
+        playerDuration = item.durationMillis.toInt().coerceAtLeast(1)
+        isPlaying = false
+        val started = runCatching {
+            media.setDataSource(context, item.uri)
+            media.setOnPreparedListener { prepared ->
+                playerDuration = prepared.duration.coerceAtLeast(1)
+                val target = (playerDuration * f).toInt()
+                runCatching { prepared.seekTo(target) }
+                position = target
+                prepared.start()
+                isPlaying = true
+            }
+            media.setOnCompletionListener {
+                isPlaying = false
+                position = 0
+                runCatching { media.seekTo(0) }
+            }
+            media.prepareAsync()
+        }
+        if (started.isFailure) {
+            Toast.makeText(context, "Could not play recording", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun delete(item: Recording) {
         if (playingUri == item.uri) {
             runCatching { player?.stop() }
@@ -151,6 +202,20 @@ internal fun RecordingsPage(onClose: () -> Unit) {
         if (expanded == item.uri) expanded = null
         reload()
         Toast.makeText(context, "Recording deleted", Toast.LENGTH_SHORT).show()
+    }
+
+    fun share(item: Recording) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "audio/mp4"
+            putExtra(Intent.EXTRA_STREAM, item.uri)
+            putExtra(Intent.EXTRA_SUBJECT, item.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share recording").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            Toast.makeText(context, "Could not share recording", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Column(
@@ -198,10 +263,12 @@ internal fun RecordingsPage(onClose: () -> Unit) {
                                 0f
                             },
                             elapsed = if (playingUri == item.uri) position / 1000 else 0,
-                            total = (item.durationMillis / 1000L).toInt(),
+                            total = if (playingUri == item.uri && playerDuration > 0) playerDuration / 1000 else (item.durationMillis / 1000L).toInt(),
                             showTopSeparator = index > 0,
                             onToggle = { expanded = if (expanded == item.uri) null else item.uri },
                             onPlay = { play(item) },
+                            onSeek = { seek(item, it) },
+                            onShare = { share(item) },
                             onDelete = { pendingDelete = item },
                         )
                     }
@@ -244,6 +311,8 @@ internal fun RecordingRow(
     showTopSeparator: Boolean,
     onToggle: () -> Unit,
     onPlay: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val colors = LocalGlassColors.current
@@ -279,11 +348,10 @@ internal fun RecordingRow(
         exit = shrinkVertically() + fadeOut(tween(140)),
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            GlasmioProgressView(
+            RecordingSeekBar(
                 progress = progress,
+                onSeek = onSeek,
                 modifier = Modifier.fillMaxWidth(),
-                animated = false,
-                progressTintColor = DialGreen,
             )
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -298,11 +366,65 @@ internal fun RecordingRow(
                         tint = if (isPlaying) DialGreen else colors.content,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
+                GlasmioIconButton(onClick = onShare) {
+                    SfIcon("square.and.arrow.up", contentDescription = "Share recording", size = 20.dp, tint = colors.content)
+                }
+                Spacer(Modifier.width(8.dp))
                 GlasmioIconButton(onClick = onDelete) {
                     SfIcon("trash", contentDescription = "Delete recording", size = 20.dp, tint = DialCoral)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecordingSeekBar(
+    progress: Float,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalGlassColors.current
+    val p = progress.coerceIn(0f, 1f)
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier
+            .height(28.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    onSeek((down.position.x / w).coerceIn(0f, 1f))
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        onSeek((change.position.x / w).coerceIn(0f, 1f))
+                    }
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(colors.separator.copy(alpha = 0.45f), CircleShape)
+        )
+        Box(
+            Modifier
+                .fillMaxWidth(p)
+                .height(4.dp)
+                .background(DialGreen, CircleShape)
+        )
+        val thumbX = (maxWidth * p) - 7.dp
+        Box(
+            Modifier
+                .padding(start = if (thumbX < 0.dp) 0.dp else thumbX)
+                .size(14.dp)
+                .background(Color.White, CircleShape)
+        )
     }
 }
 

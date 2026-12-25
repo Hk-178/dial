@@ -260,11 +260,7 @@ internal fun ColumnScope.SettingsSections(
                     subtitle = "Enable Dial accessibility for better recording",
                     systemName = "mic.fill",
                     showTopSeparator = true,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                    },
+                    onClick = { com.hk.dial.permissions.openAccessibilityServiceSettings(context) },
                 )
             }
 

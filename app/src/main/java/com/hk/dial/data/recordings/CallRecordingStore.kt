@@ -38,12 +38,18 @@ object CallRecordingStore {
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     /** Creates a pending MediaStore row and returns the URI to write the audio into. */
-    fun createPending(context: Context, number: String): Uri? = runCatching {
+    fun createPending(context: Context, label: String): Uri? = runCatching {
         val stamp = System.currentTimeMillis()
-        val label = number.takeIf { it.isNotBlank() } ?: "Unknown"
+        val safeLabel = label.takeIf { it.isNotBlank() } ?: "Unknown"
+        val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(stamp))
+        val time = java.text.SimpleDateFormat("HH-mm-ss", java.util.Locale.US).format(java.util.Date(stamp))
+        val timeDisplay = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(stamp))
+        val name = "$safeLabel : $date : $timeDisplay"
+        val safeFileLabel = Regex("""[\\/:*?"<>|]""").replace(safeLabel, "_").trim()
+        val fileName = "$safeFileLabel _ ${date} _ $time"
         val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.TITLE, "Call $label")
-            put(MediaStore.Audio.Media.DISPLAY_NAME, "call_$stamp.m4a")
+            put(MediaStore.Audio.Media.TITLE, name)
+            put(MediaStore.Audio.Media.DISPLAY_NAME, "$fileName.m4a")
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
             put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
             put(MediaStore.MediaColumns.IS_PENDING, 1)

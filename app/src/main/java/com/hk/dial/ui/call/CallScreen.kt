@@ -134,7 +134,8 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     var addCallOpen by remember { mutableStateOf(false) }
     var showContactPicker by remember { mutableStateOf(false) }
     var newCallMode by remember { mutableStateOf(false) }
-    val recordingState = rememberCallRecording(context, call.number, active)
+    val recordingLabel = call.name?.takeIf { it.isNotBlank() } ?: call.number.ifBlank { "Unknown" }
+    val recordingState = rememberCallRecording(context, recordingLabel, active)
     val recording = recordingState.recording
     var showRolePrompt by remember { mutableStateOf(false) }
     var speakerMenuOpen by remember { mutableStateOf(false) }

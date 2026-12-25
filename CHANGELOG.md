@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.5.2 (2026-12-25)
+
+Setup improvements and call recording updates.
+
+### Highlights
+
+- **First-run setup** - a 3-step setup flow for new installs, including restricted-settings guidance on Android 13+ and live permission status.
+- **Call recordings** - seek playback, share recordings, and clearer names for new recordings (`contact name : date : time`).
+
+### Notes
+
+- Call recording behavior depends on Android version, device, ROM, and call audio routing.
+- Release APK includes both `armeabi-v7a` and `arm64-v8a` native libraries.
+
 ## v1.5.1 (2026-12-25)
 
 Bug fixes and performance improvements.

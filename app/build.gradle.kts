@@ -20,8 +20,8 @@ android {
         applicationId = "com.hk.dial"
         minSdk = 31
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.5.1"
+        versionCode = 6
+        versionName = "1.5.2"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }

@@ -104,7 +104,7 @@ internal fun PermissionsPage(onClose: () -> Unit) {
             }
         },
         P("Call recording accessibility", accessibilityEnabled, if (accessibilityEnabled) "Enabled" else "Disabled (optional, helps on some devices)") {
-            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            com.hk.dial.permissions.openAccessibilityServiceSettings(context)
         },
     )
 

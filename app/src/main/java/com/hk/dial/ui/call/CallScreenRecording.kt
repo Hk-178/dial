@@ -21,7 +21,7 @@ import com.hk.dial.data.recordings.CallRecordingStore
 /** Recording state and side effects for the active in-call screen. */
 internal class CallRecordingState(
     private val context: Context,
-    private val number: String,
+    private val label: String,
 ) {
     var recording by mutableStateOf(false)
         private set
@@ -49,7 +49,7 @@ internal class CallRecordingState(
     }
 
     fun start() {
-        val uri = CallRecordingStore.createPending(context, number)
+        val uri = CallRecordingStore.createPending(context, label)
         if (uri == null) {
             Toast.makeText(context, "Could not start recording", Toast.LENGTH_SHORT).show()
             return
@@ -143,8 +143,8 @@ internal class CallRecordingState(
 }
 
 @Composable
-internal fun rememberCallRecording(context: Context, number: String, active: Boolean): CallRecordingState {
-    val state = remember(context, number) { CallRecordingState(context, number) }
+internal fun rememberCallRecording(context: Context, label: String, active: Boolean): CallRecordingState {
+    val state = remember(context, label) { CallRecordingState(context, label) }
     val recordPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         state.onPermissionResult(result)
     }

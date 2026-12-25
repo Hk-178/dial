@@ -157,3 +157,39 @@ fun isDialAccessibilityEnabled(context: Context): Boolean {
     }
     return enabled.contains(context.packageName + "/.telecom.CallRecordingAccessibilityService")
 }
+
+fun openAppDetailsSettings(context: Context) {
+    try {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (_: Throwable) {
+    }
+}
+
+/**
+ * Opens Dial's accessibility service settings, trying to highlight the service first.
+ * Falls back to the main Accessibility settings page. Shows a short hint before leaving.
+ */
+fun openAccessibilityServiceSettings(context: Context) {
+    val component = ComponentName(context, "com.hk.dial.telecom.CallRecordingAccessibilityService")
+    android.widget.Toast.makeText(context, "Downloaded apps → Dial", android.widget.Toast.LENGTH_SHORT).show()
+    val detail = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").apply {
+            putExtra(Intent.EXTRA_COMPONENT_NAME, component.flattenToString())
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    } else null
+    val opened = detail != null && runCatching { context.startActivity(detail) }.isSuccess
+    if (!opened) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (_: Throwable) {
+        }
+    }
+}
