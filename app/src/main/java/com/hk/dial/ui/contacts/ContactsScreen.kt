@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.hk.dial.ui.components.DialText as Text
 import androidx.compose.runtime.Composable
@@ -41,7 +42,7 @@ import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableView
 import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
-import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.glasmioGroupedListRowBackground
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
 import io.github.neoruaa.glasmio.ui.GlasmioSwipeActionsState
 import io.github.neoruaa.glasmio.ui.rememberGlasmioSwipeActionsState
@@ -111,9 +112,9 @@ fun ContactsScreen(
     }
 
     // Sections are grouped off the main thread; the lazy list keeps stable keys and content types.
-    var sections by remember { mutableStateOf<List<ContactSection>>(emptyList()) }
+    var sections by remember { mutableStateOf(cachedContactSections) }
     LaunchedEffect(filtered, searching) {
-        sections = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val grouped = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             if (searching) {
                 // Keep the search ranking instead of regrouping by letter.
                 listOf(ContactSection("", filtered))
@@ -126,6 +127,8 @@ fun ContactsScreen(
                     .map { ContactSection(it.key, it.value) }
             }
         }
+        sections = grouped
+        if (!searching) cachedContactSections = grouped
     }
 
     LaunchedEffect(selectionMode, selectedIds, contacts) {
@@ -219,26 +222,49 @@ fun ContactsScreen(
                 }
             }
             else -> {
-                items(
-                    items = sections,
-                    key = { "section_${it.letter}" },
-                    contentType = { "contactSection" },
-                ) { section ->
-                    ContactSectionBlock(
-                        section = section,
-                        selectionMode = selectionMode,
-                        selectedIds = selectedIds,
-                        swipeState = swipeState,
-                        onOpen = { contact -> onOpenContact(contact) },
-                        onCall = { contact -> callContact(contact) },
-                        onToggle = { contact -> toggleContact(contact) },
-                        onEnterSelection = { contact ->
-                            if (!selectionMode) {
-                                selectionMode = true
-                                selectedIds = setOf(contact.id)
-                            }
-                        },
-                    )
+                sections.forEach { section ->
+                    if (section.letter.isNotBlank()) {
+                        item(key = "contactHeader_${section.letter}", contentType = "contactHeader") {
+                            Text(
+                                text = section.letter,
+                                style = IosTypography.caption1,
+                                color = colors.secondaryContent,
+                                modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp),
+                            )
+                        }
+                    }
+                    itemsIndexed(
+                        items = section.contacts,
+                        key = { _, contact -> "contact_${section.letter}_${contact.id}" },
+                        contentType = { _, _ -> "contactRow" },
+                    ) { index, contact ->
+                        Box(
+                            Modifier.glasmioGroupedListRowBackground(
+                                first = index == 0,
+                                last = index == section.contacts.lastIndex,
+                            ),
+                        ) {
+                            ContactGroupedRow(
+                                contact = contact,
+                                showTopSeparator = index > 0,
+                                selected = contact.id in selectedIds,
+                                selectionMode = selectionMode,
+                                swipeState = swipeState,
+                                onOpen = { onOpenContact(contact) },
+                                onCall = { callContact(contact) },
+                                onToggle = { toggleContact(contact) },
+                                onEnterSelection = {
+                                    if (!selectionMode) {
+                                        selectionMode = true
+                                        selectedIds = setOf(contact.id)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    item(key = "contactFooter_${section.letter.ifBlank { "search" }}", contentType = "contactFooter") {
+                        Spacer(Modifier.height(10.dp))
+                    }
                 }
             }
         }
@@ -247,45 +273,8 @@ fun ContactsScreen(
 
 private data class ContactSection(val letter: String, val contacts: List<Contact>)
 
-@Composable
-private fun ContactSectionBlock(
-    section: ContactSection,
-    selectionMode: Boolean,
-    selectedIds: Set<Long>,
-    swipeState: GlasmioSwipeActionsState,
-    onOpen: (Contact) -> Unit,
-    onCall: (Contact) -> Unit,
-    onToggle: (Contact) -> Unit,
-    onEnterSelection: (Contact) -> Unit,
-) {
-    val colors = LocalGlassColors.current
-    Column {
-        if (section.letter.isNotBlank()) {
-            Text(
-                text = section.letter,
-                style = IosTypography.caption1,
-                color = colors.secondaryContent,
-                modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp),
-            )
-        }
-        GlasmioGroupedList {
-            section.contacts.forEachIndexed { index, contact ->
-                ContactGroupedRow(
-                    contact = contact,
-                    showTopSeparator = index > 0,
-                    selected = contact.id in selectedIds,
-                    selectionMode = selectionMode,
-                    swipeState = swipeState,
-                    onOpen = { onOpen(contact) },
-                    onCall = { onCall(contact) },
-                    onToggle = { onToggle(contact) },
-                    onEnterSelection = { onEnterSelection(contact) },
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-    }
-}
+@Volatile
+private var cachedContactSections: List<ContactSection> = emptyList()
 
 private fun highlight(name: String, query: String) = buildAnnotatedString {
     append(name)

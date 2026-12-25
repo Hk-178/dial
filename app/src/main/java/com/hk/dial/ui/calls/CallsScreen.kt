@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.hk.dial.ui.components.DialText as Text
 import androidx.activity.compose.BackHandler
@@ -57,7 +57,7 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
-import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.glasmioGroupedListRowBackground
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
@@ -100,8 +100,8 @@ fun CallsScreen(
     BackHandler(enabled = state.selectedIds.isNotEmpty()) {
         viewModel.clearSelection()
     }
-    val groups = remember(state) { viewModel.visibleGroups() }
-    val sections = remember(groups) { buildCallSections(groups) }
+    val sections = state.sections
+    val groups = remember(sections) { sections.flatMap { it.groups } }
     // Source of truth: the shared number directory (contacts + call log, matched by number).
     val directory by NumberDirectory.get(context).snapshot.collectAsState()
     val listState = rememberLazyListState()
@@ -223,7 +223,7 @@ fun CallsScreen(
                         }
                     }
                     when {
-                        groups.isEmpty() && !state.loading -> {
+                        sections.isEmpty() && !state.loading -> {
                             item(key = "empty") {
                                 GlasmioContentUnavailableView(
                                     GlasmioContentUnavailableConfiguration.empty(
@@ -235,42 +235,49 @@ fun CallsScreen(
                             }
                         }
                         else -> {
-                            items(
-                                items = sections,
-                                key = { "callSection_${it.key}" },
-                                contentType = { "callSection" },
-                            ) { section ->
-                                Column {
+                            sections.forEach { section ->
+                                item(key = "callHeader_${section.key}", contentType = "callHeader") {
                                     Text(
                                         text = section.label,
                                         style = IosTypography.caption1,
                                         color = LocalGlassColors.current.secondaryContent,
                                         modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp),
                                     )
-                                    GlasmioGroupedList {
-                                        section.groups.forEachIndexed { index, group ->
-                                            val identity = directory.identityFor(group.number, group.countryIso)
-                                            CallRow(
-                                                group = group,
-                                                showTopSeparator = index > 0,
-                                                resolvedPhotoUri = identity.photoUri,
-                                                resolvedName = identity.name,
-                                                selected = group.key in state.selectedIds,
-                                                selectionMode = state.selectionMode,
-                                                onClick = {
-                                                    if (state.selectionMode) viewModel.toggleSelection(group)
-                                                    else placeCall(context, group.number)
-                                                },
-                                                onLongClick = {
-                                                    if (!state.selectionMode) viewModel.enterSelection(group)
-                                                    else viewModel.toggleSelection(group)
-                                                },
-                                                onInfoClick = {
-                                                    onOpenContact(group, identity.photoUri, identity.name)
-                                                },
-                                            )
-                                        }
+                                }
+                                itemsIndexed(
+                                    items = section.groups,
+                                    key = { _, group -> "call_${section.key}_${group.key}" },
+                                    contentType = { _, _ -> "callRow" },
+                                ) { index, group ->
+                                    val identity = directory.identityFor(group.number, group.countryIso)
+                                    Box(
+                                        Modifier.glasmioGroupedListRowBackground(
+                                            first = index == 0,
+                                            last = index == section.groups.lastIndex,
+                                        ),
+                                    ) {
+                                        CallRow(
+                                            group = group,
+                                            showTopSeparator = index > 0,
+                                            resolvedPhotoUri = identity.photoUri,
+                                            resolvedName = identity.name,
+                                            selected = group.key in state.selectedIds,
+                                            selectionMode = state.selectionMode,
+                                            onClick = {
+                                                if (state.selectionMode) viewModel.toggleSelection(group)
+                                                else placeCall(context, group.number)
+                                            },
+                                            onLongClick = {
+                                                if (!state.selectionMode) viewModel.enterSelection(group)
+                                                else viewModel.toggleSelection(group)
+                                            },
+                                            onInfoClick = {
+                                                onOpenContact(group, identity.photoUri, identity.name)
+                                            },
+                                        )
                                     }
+                                }
+                                item(key = "callFooter_${section.key}", contentType = "callFooter") {
                                     Spacer(Modifier.height(10.dp))
                                 }
                             }
@@ -348,27 +355,3 @@ fun CallsScreen(
     }
 }
 
-
-private data class CallSection(val key: String, val label: String, val groups: List<CallGroup>)
-
-/** One grouped card per day, mirroring the Contacts alphabet sections. */
-private fun buildCallSections(groups: List<CallGroup>): List<CallSection> {
-    if (groups.isEmpty()) return emptyList()
-    val zone = ZoneId.systemDefault()
-    val today = LocalDate.now(zone)
-    val thisYear = DateTimeFormatter.ofPattern("d MMM")
-    val older = DateTimeFormatter.ofPattern("d MMM yyyy")
-    val byDay = linkedMapOf<LocalDate, MutableList<CallGroup>>()
-    groups.forEach { group ->
-        val day = Instant.ofEpochMilli(group.date).atZone(zone).toLocalDate()
-        byDay.getOrPut(day) { mutableListOf() } += group
-    }
-    return byDay.map { (day, dayGroups) ->
-        val label = when (day) {
-            today -> "Today"
-            today.minusDays(1) -> "Yesterday"
-            else -> if (day.year == today.year) thisYear.format(day) else older.format(day)
-        }
-        CallSection(key = day.toString(), label = label, groups = dayGroups)
-    }
-}
