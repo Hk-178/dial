@@ -7,3 +7,6 @@ local.properties
 
 # local backups (do not commit)
 backup-assets/
+
+# local agent notes (do not commit)
+AGENTS.local.md

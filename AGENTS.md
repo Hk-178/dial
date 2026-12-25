@@ -4,12 +4,10 @@ This repo is a Kotlin/Jetpack Compose Android dialer (`com.hk.dial`). Keep chang
 
 ## Build / verify
 
-- Local debug compile (project convention):  
-  `proot-distro login ubuntu -- bash -lc 'cd /data/data/ai.antigem/files/home/dial && ./gradlew :app:compileDebugKotlin --console=plain'`
-- Local release APK:  
-  `proot-distro login ubuntu -- bash -lc 'cd /data/data/ai.antigem/files/home/dial && ./gradlew :app:assembleRelease --console=plain'`
+- Debug compile: `./gradlew :app:compileDebugKotlin`
+- Release APK: `./gradlew :app:assembleRelease`
 - Output APK: `app/build/outputs/apk/release/app-release.apk`
-- Runtime/device call tests are not available in this environment; verify compile after each code move and do device validation on Android.
+- Verify compile after each code move. Validate call/Telecom behavior on a real Android device when possible.
 
 ## Package layout
 
@@ -55,7 +53,7 @@ This repo is a Kotlin/Jetpack Compose Android dialer (`com.hk.dial`). Keep chang
 - **Small commits:** make one focused change per commit so regressions are easy to isolate. Commit only after the relevant compile/check passes.
 - **Consistency over novelty:** follow existing patterns in the touched package before introducing a new pattern.
 - **Keep files focused:** aim to keep source files under ~400 lines; when splitting, do one safe extraction at a time and keep names/locations obvious.
-- **Do not touch unrelated local changes:** this repo may have local uncommitted files (e.g. release/signing config, local.properties); do not revert or include them unless asked.
+- **Do not commit local secrets or machine-specific files:** keep signing keys, local.properties, and local environment config out of git.
 
 ## Release/docs
 
