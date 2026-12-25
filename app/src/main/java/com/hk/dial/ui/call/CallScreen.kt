@@ -429,101 +429,25 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
             )
         }
 
-        AnimatedVisibility(
-            visible = keypadOpen,
-            enter = when {
-                gpuMode.minimalAnimations -> fadeIn(tween(0))
-                gpuMode.shortTransitions -> slideInVertically(tween(140)) { it / 3 } + fadeIn(tween(120))
-                else -> slideInVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn()
-            },
-            exit = when {
-                gpuMode.minimalAnimations -> fadeOut(tween(0))
-                gpuMode.shortTransitions -> slideOutVertically(tween(120)) { it / 3 } + fadeOut(tween(100))
-                else -> slideOutVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium)) { it } + fadeOut()
-            },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            DtmfPad(
-                entered = dtmf.entered,
-                addCallMode = addCallOpen,
-                onDigitPress = dtmf::startDigitTone,
-                onDigitRelease = dtmf::stopDigitTone,
-                onBackspace = { dtmf.entered = dtmf.entered.dropLast(1) },
-                onCopy = { if (dtmf.entered.isNotBlank()) clipboard.setText(AnnotatedString(dtmf.entered)) },
-                onCut = {
-                    if (dtmf.entered.isNotBlank()) {
-                        clipboard.setText(AnnotatedString(dtmf.entered))
-                        dtmf.entered = ""
-                    }
-                },
-                onPaste = {
-                    val pasted = clipboard.getText()?.text?.filter { it.isDigit() || it in "*#+" }.orEmpty()
-                    if (pasted.isNotBlank()) dtmf.entered += pasted
-                },
-                onCall = { if (dtmf.entered.isNotBlank()) addNumber(dtmf.entered) else closeKeypad() },
-                onOpenContacts = { showContactPicker = true },
-                onEndCall = {
-                    recordingState.stop()
-                    CallRegistry.end(call.call)
-                    onDismiss()
-                },
-                onClose = ::closeKeypad,
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showContactPicker,
-            enter = slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 380f)) { it } + fadeIn(),
-            exit = slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            AddCallContactPicker(
-                onClose = { showContactPicker = false },
-                onPick = ::addNumber,
-            )
-        }
-
-        if (selectingAccount) {
-            SimPicker(
-                accounts = remember { availableCallAccounts(context) },
-                onSelect = { account -> CallRegistry.selectPhoneAccount(call, account) },
-                onCancel = {
-                    CallRegistry.end(call.call)
-                    onDismiss()
-                },
-            )
-        }
-
-        if (showRolePrompt) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable { showRolePrompt = false },
-                contentAlignment = Alignment.Center,
-            ) {
-                GlassSurface(shape = RoundedCornerShape(20.dp), emphasis = GlassEmphasis.Regular) {
-                    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        DialText("Use Dial for calls", style = IosTypography.headline, color = colors.content)
-                        Spacer(Modifier.height(8.dp))
-                        DialText(
-                            "Make Dial your default phone app so calls are handled here.",
-                            style = IosTypography.subheadline,
-                            color = colors.secondaryContent,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            GlasmioButton(onClick = { showRolePrompt = false }) {
-                                DialText("Not now", style = IosTypography.body, color = colors.content)
-                            }
-                            GlasmioButton(onClick = {
-                                showRolePrompt = false
-                                requestDefaultDialer()
-                            }) {
-                                DialText("Set default", style = IosTypography.body, color = DialGreen)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        CallScreenOverlays(
+            context = context,
+            call = call,
+            clipboard = clipboard,
+            gpuMode = gpuMode,
+            dtmf = dtmf,
+            recordingState = recordingState,
+            keypadOpen = keypadOpen,
+            addCallOpen = addCallOpen,
+            showContactPicker = showContactPicker,
+            selectingAccount = selectingAccount,
+            showRolePrompt = showRolePrompt,
+            onAddNumber = ::addNumber,
+            onCloseKeypad = ::closeKeypad,
+            onOpenContactPicker = { showContactPicker = true },
+            onContactPickerClose = { showContactPicker = false },
+            onDismissRolePrompt = { showRolePrompt = false },
+            onRequestDefaultDialer = ::requestDefaultDialer,
+            onDismiss = onDismiss,
+        )
     }
 }
