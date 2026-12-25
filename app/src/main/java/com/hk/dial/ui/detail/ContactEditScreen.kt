@@ -607,101 +607,64 @@ fun ContactEditScreen(
         }
     }
 
-        GlasmioAlertDialog(
-            visible = showSyncWarning,
-            title = "Sync wallpaper to profile photo?",
-            message = "The contact's profile photo will be replaced with the upper 60% of the call wallpaper.",
-            onDismissRequest = { showSyncWarning = false },
-            buttons = listOf(
-                GlasmioAlertButtonSpec(
-                    label = "Cancel",
-                    onClick = { showSyncWarning = false },
-                    role = GlasmioAlertButtonRole.Cancel,
-                ),
-                GlasmioAlertButtonSpec(
-                    label = "Sync",
-                    onClick = {
-                        showSyncWarning = false
-                        syncWallpaperPhoto = true
-                        applySyncedProfile()
-                    },
-                    role = GlasmioAlertButtonRole.Default,
-                ),
-            ),
+        ContactEditOverlays(
+            context = context,
+            contactId = contactId,
+            screenAspect = screenAspect,
+            showSyncWarning = showSyncWarning,
+            onDismissSyncWarning = { showSyncWarning = false },
+            onConfirmSync = {
+                showSyncWarning = false
+                syncWallpaperPhoto = true
+                applySyncedProfile()
+            },
+            showRemoveWallpaper = showRemoveWallpaper,
+            onDismissRemoveWallpaper = { showRemoveWallpaper = false },
+            onConfirmRemoveWallpaper = {
+                val id = contactId
+                if (id != null) {
+                    CallWallpaperStore.remove(context, id)
+                    CallWallpaperStore.setSynced(context, id, false)
+                }
+                pendingWallpaperPhoto = null
+                hasWallpaper = false
+                hasDefaultWallpaper = CallWallpaperStore.hasDefault(context)
+                wallpaperVersion++
+                syncWallpaperPhoto = false
+                showRemoveWallpaper = false
+            },
+            cropSource = cropSource,
+            cropForWallpaper = cropForWallpaper,
+            syncWallpaperPhoto = syncWallpaperPhoto,
+            onCancelCrop = { cropSource = null },
+            onCropped = { bytes ->
+                if (syncWallpaperPhoto) {
+                    val id = contactId
+                    if (id != null) {
+                        CallWallpaperStore.save(context, id, bytes)
+                    } else {
+                        pendingWallpaperPhoto = bytes
+                    }
+                    hasWallpaper = true
+                    wallpaperVersion++
+                    applySyncedProfile(bytes)
+                } else if (cropForWallpaper) {
+                    val id = contactId
+                    if (id != null) {
+                        CallWallpaperStore.save(context, id, bytes)
+                        hasWallpaper = true
+                    } else {
+                        pendingWallpaperPhoto = bytes
+                        hasWallpaper = true
+                    }
+                    wallpaperVersion++
+                } else {
+                    pendingPhoto = bytes
+                    pendingPreview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    removePhoto = false
+                }
+                cropSource = null
+            },
         )
-
-        GlasmioAlertDialog(
-            visible = showRemoveWallpaper,
-            title = "Remove call wallpaper?",
-            message = "This contact will use the default wallpaper.",
-            onDismissRequest = { showRemoveWallpaper = false },
-            buttons = listOf(
-                GlasmioAlertButtonSpec(
-                    label = "Cancel",
-                    onClick = { showRemoveWallpaper = false },
-                    role = GlasmioAlertButtonRole.Cancel,
-                ),
-                GlasmioAlertButtonSpec(
-                    label = "Remove",
-                    onClick = {
-                        val id = contactId
-                        if (id != null) {
-                            CallWallpaperStore.remove(context, id)
-                            CallWallpaperStore.setSynced(context, id, false)
-                        }
-                        pendingWallpaperPhoto = null
-                        hasWallpaper = false
-                        hasDefaultWallpaper = CallWallpaperStore.hasDefault(context)
-                        wallpaperVersion++
-                        syncWallpaperPhoto = false
-                        showRemoveWallpaper = false
-                    },
-                    role = GlasmioAlertButtonRole.Destructive,
-                ),
-            ),
-        )
-
-        AnimatedVisibility(
-            visible = cropSource != null,
-            enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(140)),
-            exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(120)),
-        ) {
-            val source = cropSource
-            if (source != null) {
-                ImageCropScreen(
-                    source = source,
-                    aspectRatio = if (cropForWallpaper || syncWallpaperPhoto) screenAspect else 1f,
-                    onCancel = { cropSource = null },
-                    onDone = { bytes ->
-                        if (syncWallpaperPhoto) {
-                            val id = contactId
-                            if (id != null) {
-                                CallWallpaperStore.save(context, id, bytes)
-                            } else {
-                                pendingWallpaperPhoto = bytes
-                            }
-                            hasWallpaper = true
-                            wallpaperVersion++
-                            applySyncedProfile(bytes)
-                        } else if (cropForWallpaper) {
-                            val id = contactId
-                            if (id != null) {
-                                CallWallpaperStore.save(context, id, bytes)
-                                hasWallpaper = true
-                            } else {
-                                pendingWallpaperPhoto = bytes
-                                hasWallpaper = true
-                            }
-                            wallpaperVersion++
-                        } else {
-                            pendingPhoto = bytes
-                            pendingPreview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                            removePhoto = false
-                        }
-                        cropSource = null
-                    },
-                )
-            }
-        }
     }
 }
