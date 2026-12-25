@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.AnimatedVisibility
 import android.provider.Settings
 import android.content.Intent
@@ -158,78 +157,6 @@ internal fun buildRingtonePickerIntent(current: String?): Intent =
             current?.takeIf { it.isNotEmpty() }?.let(Uri::parse),
         )
     }
-
-@Composable
-internal fun ContactEditOverlays(
-    context: Context,
-    contactId: Long?,
-    screenAspect: Float,
-    showSyncWarning: Boolean,
-    onDismissSyncWarning: () -> Unit,
-    onConfirmSync: () -> Unit,
-    showRemoveWallpaper: Boolean,
-    onDismissRemoveWallpaper: () -> Unit,
-    onConfirmRemoveWallpaper: () -> Unit,
-    cropSource: ImageBitmap?,
-    cropForWallpaper: Boolean,
-    syncWallpaperPhoto: Boolean,
-    onCancelCrop: () -> Unit,
-    onCropped: (ByteArray) -> Unit,
-) {
-    GlasmioAlertDialog(
-        visible = showSyncWarning,
-        title = "Sync wallpaper to profile photo?",
-        message = "The contact's profile photo will be replaced with the upper 60% of the call wallpaper.",
-        onDismissRequest = onDismissSyncWarning,
-        buttons = listOf(
-            GlasmioAlertButtonSpec(
-                label = "Cancel",
-                onClick = onDismissSyncWarning,
-                role = GlasmioAlertButtonRole.Cancel,
-            ),
-            GlasmioAlertButtonSpec(
-                label = "Sync",
-                onClick = onConfirmSync,
-                role = GlasmioAlertButtonRole.Default,
-            ),
-        ),
-    )
-
-    GlasmioAlertDialog(
-        visible = showRemoveWallpaper,
-        title = "Remove call wallpaper?",
-        message = "This contact will use the default wallpaper.",
-        onDismissRequest = onDismissRemoveWallpaper,
-        buttons = listOf(
-            GlasmioAlertButtonSpec(
-                label = "Cancel",
-                onClick = onDismissRemoveWallpaper,
-                role = GlasmioAlertButtonRole.Cancel,
-            ),
-            GlasmioAlertButtonSpec(
-                label = "Remove",
-                onClick = onConfirmRemoveWallpaper,
-                role = GlasmioAlertButtonRole.Destructive,
-            ),
-        ),
-    )
-
-    AnimatedVisibility(
-        visible = cropSource != null,
-        enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(140)),
-        exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 360f)) { it } + fadeOut(tween(120)),
-    ) {
-        val source = cropSource
-        if (source != null) {
-            ImageCropScreen(
-                source = source,
-                aspectRatio = if (cropForWallpaper || syncWallpaperPhoto) screenAspect else 1f,
-                onCancel = onCancelCrop,
-                onDone = onCropped,
-            )
-        }
-    }
-}
 
 @Composable
 internal fun ContactEditOverlays(

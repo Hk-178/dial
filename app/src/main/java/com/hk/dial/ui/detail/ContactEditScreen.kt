@@ -1,29 +1,15 @@
 package com.hk.dial.ui.detail
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
-import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -31,19 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,28 +35,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hk.dial.data.contacts.CallWallpaperStore
 import com.hk.dial.data.contacts.ContactAccount
 import com.hk.dial.data.contacts.ContactAccounts
 import com.hk.dial.data.contacts.ContactsRepository
-import com.hk.dial.data.contacts.ContactEditData
 import com.hk.dial.data.contacts.ContactNameParts
 import com.hk.dial.data.contacts.ContactWriter
 import com.hk.dial.data.contacts.EditableNumber
-import com.hk.dial.theme.DialCoral
 import com.hk.dial.theme.DialGreen
 import com.hk.dial.ui.components.DialText
-import com.hk.dial.ui.components.ImageCropScreen
 import com.hk.dial.ui.components.decodePickedImage
 import com.hk.dial.ui.components.rememberContactPhoto
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -84,15 +57,6 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
-import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
-import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioListRow
-import io.github.neoruaa.glasmio.ui.GlasmioMenu
-import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
-import io.github.neoruaa.glasmio.ui.GlasmioPopover
-import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -304,307 +268,57 @@ fun ContactEditScreen(
         }
 
         Spacer(Modifier.height(16.dp))
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            GlasmioGroupedList {
-                // Same account picker as Settings, on every edit screen. A contact
-                // keeps its account unless the user explicitly picks another one.
-                val shownAccount = saveTo ?: existingAccount ?: defaultAccount
-                GlasmioMenu(
-                    expanded = saveToMenuExpanded,
-                    onExpandedChange = { saveToMenuExpanded = it },
-                    itemCount = contactAccounts.size + if (contactId == null) 1 else 0,
-                    reserveCheckmarkSpace = true,
-                    menuWidth = 300.dp,
-                    anchor = { open ->
-                        GlasmioListRow(
-                            title = "Save to",
-                            systemName = "person.crop.circle.badge.plus",
-                            showTopSeparator = false,
-                            showDisclosure = true,
-                            onClick = open,
-                            trailing = {
-                                DialText(
-                                    shownAccount.label,
-                                    style = IosTypography.body,
-                                    color = colors.secondaryContent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 150.dp),
-                                )
-                            },
-                        )
-                    },
-                ) { backdrop, close ->
-                    if (contactId == null) {
-                        GlasmioMenuItem(
-                            title = "Default",
-                            subtitle = defaultAccount.label,
-                            onClick = {
-                                saveTo = null
-                                close()
-                            },
-                            checked = saveTo == null,
-                            backdrop = backdrop,
-                        )
-                    }
-                    contactAccounts.forEach { account ->
-                        GlasmioMenuItem(
-                            title = account.label,
-                            subtitle = if (account.isLocal) "Stored on this phone" else null,
-                            onClick = {
-                                saveTo = account
-                                close()
-                            },
-                            checked = account.key == shownAccount.key,
-                            backdrop = backdrop,
-                        )
-                    }
-                }
-                GlasmioListRow(
-                    title = "Contact photo",
-                    subtitle = if (syncWallpaperPhoto) "Upper 60% of call wallpaper" else if (preview != null) "Tap to change" else "No photo",
-                    showTopSeparator = true,
-                    enabled = !syncWallpaperPhoto,
-                    onClick = { if (!syncWallpaperPhoto) pickImage.launch("image/*") },
-                    leading = {
-                        Box(
-                            Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(colors.container),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val image = preview
-                            if (image != null) {
-                                Image(
-                                    bitmap = image,
-                                    contentDescription = null,
-                                    modifier = Modifier.matchParentSize(),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            } else {
-                                SfIcon("person.fill", contentDescription = null, size = 18.dp, tint = colors.secondaryContent)
-                            }
-                        }
-                    },
-                )
-                if (preview != null) {
-                    GlasmioListRow(
-                        title = "Remove photo",
-                        subtitle = if (syncWallpaperPhoto) "Disabled while synced" else null,
-                        systemName = "trash",
-                        enabled = !syncWallpaperPhoto,
-                        onClick = {
-                            if (syncWallpaperPhoto) return@GlasmioListRow
-                            pendingPhoto = null
-                            pendingPreview = null
-                            removePhoto = true
-                        },
+        ContactEditForm(
+            contactId = contactId,
+            context = context,
+            nameParts = nameParts,
+            onNameParts = { nameParts = it },
+            nameExpanded = nameExpanded,
+            onNameExpanded = { nameExpanded = it },
+            contactAccounts = contactAccounts,
+            defaultAccount = defaultAccount,
+            saveTo = saveTo,
+            onSaveTo = { saveTo = it },
+            saveToMenuExpanded = saveToMenuExpanded,
+            onSaveToMenuExpanded = { saveToMenuExpanded = it },
+            existingAccount = existingAccount,
+            numbers = numbers,
+            onNumbers = { numbers = it },
+            emails = emails,
+            onEmails = { emails = it },
+            ringtone = ringtone,
+            notes = notes,
+            onNotes = { notes = it },
+            preview = preview,
+            syncWallpaperPhoto = syncWallpaperPhoto,
+            onSyncWallpaperPhoto = { syncWallpaperPhoto = it },
+            hasAnyWallpaper = hasAnyWallpaper,
+            hasWallpaper = hasWallpaper,
+            pendingWallpaperPhoto = pendingWallpaperPhoto,
+            onPickImage = { pickImage.launch("image/*") },
+            onPickWallpaper = { pickWallpaper.launch("image/*") },
+            onRemovePhoto = {
+                pendingPhoto = null
+                pendingPreview = null
+                removePhoto = true
+            },
+            onShowSyncWarning = { showSyncWarning = true },
+            onShowRemoveWallpaper = { showRemoveWallpaper = true },
+            onPickRingtone = {
+                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Ringtone")
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, Settings.System.DEFAULT_RINGTONE_URI)
+                    putExtra(
+                        RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                        ringtone?.takeIf { it.isNotEmpty() }?.let(Uri::parse),
                     )
                 }
-                GlasmioListRow(
-                    title = "Wallpaper & profile photo",
-                    subtitle = when {
-                        !hasAnyWallpaper -> "Set a call wallpaper first"
-                        syncWallpaperPhoto -> "Using upper 60% of wallpaper"
-                        else -> "Use one image for both (upper 60% for profile)"
-                    },
-                    systemName = "link",
-                    enabled = hasAnyWallpaper,
-                    trailing = {
-                        GlasmioSwitch(
-                            checked = syncWallpaperPhoto,
-                            enabled = hasAnyWallpaper,
-                            onCheckedChange = { on ->
-                                if (on) showSyncWarning = true else syncWallpaperPhoto = false
-                            },
-                        )
-                    },
-                )
-                if (contactId != null || syncWallpaperPhoto) {
-                    GlasmioListRow(
-                        title = "Call wallpaper",
-                        subtitle = if (hasWallpaper || pendingWallpaperPhoto != null) "Custom image" else "Uses contact photo",
-                        systemName = "photo",
-                        onClick = { pickWallpaper.launch("image/*") },
-                    )
-                    if (hasWallpaper || pendingWallpaperPhoto != null) {
-                        GlasmioListRow(
-                            title = "Remove call wallpaper",
-                            systemName = "trash",
-                            onClick = { showRemoveWallpaper = true },
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    titleContent = {
-                        Column {
-                            Row(
-                                Modifier.fillMaxWidth().clickable { nameExpanded = !nameExpanded },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                DialText("Name", style = IosTypography.body, color = colors.secondaryContent, modifier = Modifier.width(72.dp))
-                                DialText(
-                                    nameParts.displayName.ifBlank { "Add name" },
-                                    style = IosTypography.body,
-                                    color = if (nameParts.displayName.isBlank()) colors.tertiaryContent else colors.content,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                SfIcon(if (nameExpanded) "chevron.up" else "chevron.down", contentDescription = null, size = 13.dp, tint = colors.secondaryContent)
-                            }
-                            AnimatedVisibility(
-                                visible = nameExpanded,
-                                enter = expandVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                                exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-                            ) {
-                                Column {
-                                    NameField("First", nameParts.first) { nameParts = nameParts.copy(first = it) }
-                                    NameField("Middle", nameParts.middle) { nameParts = nameParts.copy(middle = it) }
-                                    NameField("Last", nameParts.last) { nameParts = nameParts.copy(last = it) }
-                                }
-                            }
-                        }
-                    },
-                    subtitleContent = {},
-                    showTopSeparator = false,
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            GlasmioGroupedList {
-                numbers.forEachIndexed { index, entry ->
-                    GlasmioListRow(
-                        titleContent = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                NumberTypeLabel(entry.type) { type ->
-                                    numbers = numbers.mapIndexed { i, item -> if (i == index) item.copy(type = type) else item }
-                                }
-                                BasicTextField(
-                                    value = entry.number,
-                                    onValueChange = { updated ->
-                                        numbers = numbers.mapIndexed { i, item -> if (i == index) item.copy(number = updated) else item }
-                                    },
-                                    singleLine = true,
-                                    textStyle = IosTypography.body.copy(color = colors.content),
-                                    cursorBrush = SolidColor(DialGreen),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        },
-                        trailing = {
-                            if (numbers.size > 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .clickable { numbers = numbers.filterIndexed { i, _ -> i != index } },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    SfIcon("minus.circle.fill", contentDescription = "Remove number", size = 18.dp, tint = DialCoral)
-                                }
-                            }
-                        },
-                        showTopSeparator = index > 0,
-                    )
-                }
-                GlasmioListRow(
-                    title = "Add number",
-                    systemName = "plus.circle.fill",
-                    showTopSeparator = numbers.isNotEmpty(),
-                    onClick = { numbers = numbers + EditableNumber("") },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            GlasmioGroupedList {
-                emails.forEachIndexed { index, email ->
-                    GlasmioListRow(
-                        titleContent = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                DialText("email", style = IosTypography.body, color = colors.secondaryContent, modifier = Modifier.width(72.dp))
-                                BasicTextField(
-                                    value = email,
-                                    onValueChange = { updated ->
-                                        emails = emails.mapIndexed { i, item -> if (i == index) updated else item }
-                                    },
-                                    singleLine = true,
-                                    textStyle = IosTypography.body.copy(color = colors.content),
-                                    cursorBrush = SolidColor(DialGreen),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        },
-                        trailing = {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .clickable { emails = emails.filterIndexed { i, _ -> i != index } },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                SfIcon("minus.circle.fill", contentDescription = "Remove email", size = 18.dp, tint = DialCoral)
-                            }
-                        },
-                        showTopSeparator = index > 0,
-                    )
-                }
-                GlasmioListRow(
-                    title = "Add email",
-                    systemName = "envelope",
-                    showTopSeparator = emails.isNotEmpty(),
-                    onClick = { emails = emails + "" },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "Ringtone",
-                    detail = ringtoneLabel(context, ringtone),
-                    systemName = "bell",
-                    showTopSeparator = false,
-                    onClick = {
-                        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Ringtone")
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, Settings.System.DEFAULT_RINGTONE_URI)
-                            putExtra(
-                                RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
-                                ringtone?.takeIf { it.isNotEmpty() }?.let(Uri::parse),
-                            )
-                        }
-                        runCatching { pickRingtone.launch(intent) }
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    titleContent = {
-                        Column {
-                            DialText("Notes", style = IosTypography.body, color = colors.secondaryContent)
-                            BasicTextField(
-                                value = notes,
-                                onValueChange = { notes = it },
-                                textStyle = IosTypography.body.copy(color = colors.content),
-                                cursorBrush = SolidColor(DialGreen),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(top = 6.dp),
-                            )
-                        }
-                    },
-                    subtitleContent = {},
-                    showTopSeparator = false,
-                )
-            }
-            Spacer(Modifier.height(40.dp))
-        }
+                runCatching { pickRingtone.launch(intent) }
+            },
+        )
     }
 
         ContactEditOverlays(
