@@ -19,6 +19,7 @@ data class CallLogEntry(
     val countryIso: String = "",
     /** E.164 form of [number] (or exact digits when it cannot be converted). */
     val matchKey: String = "",
+    val isNew: Boolean = false,
 ) {
     val isMissed: Boolean get() = type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE
     val isOutgoing: Boolean get() = type == CallLog.Calls.OUTGOING_TYPE

@@ -219,11 +219,9 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     // animations have something to fade and travel even after Telecom drops them.
     var transitionBackgroundCall by remember { mutableStateOf(backgroundCall) }
     var transitionParticipants by remember { mutableStateOf(conferenceParticipants) }
-    // Freeze the background seed and timer anchor across conference transitions
-    // so dropping one caller does not flash the wallpaper or reset the clock.
+    // Freeze the background seed across conference transitions so dropping one
+    // caller does not flash the wallpaper. Timing comes from the call itself.
     var stableBackgroundNumber by remember { mutableStateOf(call.number) }
-    var lastConnectedAt by remember { mutableStateOf(call.connectedAt) }
-    LaunchedEffect(call.connectedAt) { if (call.connectedAt != null) lastConnectedAt = call.connectedAt }
     // A call arriving during a call gets the incoming caller's wallpaper and
     // slides its header in instead of popping over the ongoing call.
     LaunchedEffect(ringing, call.number) { if (ringing) stableBackgroundNumber = call.number }
@@ -629,13 +627,14 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
             )
 
+            val conferenceStart = if (conference) CallRegistry.conferenceConnectedAt(call) else null
             CallLayout(
                 name = displayName,
                 number = call.number,
                 status = when {
-                    conference -> lastConnectedAt?.let { formatElapsed(elapsedSeconds(it)) } ?: "Ongoing call"
-                    held -> lastConnectedAt?.let { "On hold · ${formatElapsed(elapsedSeconds(it))}" } ?: "On hold"
-                    lastConnectedAt != null -> formatElapsed(elapsedSeconds(lastConnectedAt))
+                    conference -> conferenceStart?.let { formatElapsed(elapsedSeconds(it)) } ?: "Conference call"
+                    held -> call.connectedAt?.let { "On hold · ${formatElapsed(elapsedSeconds(it))}" } ?: "On hold"
+                    call.connectedAt != null -> formatElapsed(elapsedSeconds(call.connectedAt))
                     else -> "Ongoing call"
                 },
                 isWifi = call.isWifi,
@@ -1552,11 +1551,12 @@ private fun CallLayout(
             }
         }
 
-        // Slot 4: secondary controls fade in on answer; they never move.
+        // Slot 4: secondary controls. Visible during incoming ring too so the
+        // user can mute / use more before attending; they never move.
         Box(
             Modifier
                 .fillMaxWidth()
-                .alpha(if (showButtons && showControls) a else 0f),
+                .alpha(if (showButtons && showControls) 1f else 0f),
         ) {
             if (showButtons && showControls) {
                 Row(
@@ -1564,19 +1564,19 @@ private fun CallLayout(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
                 ) {
-                    OngoingCallButton("mic.slash.fill", "Mute", active = muted, enabled = a > 0.5f, onClick = onMute)
+                    OngoingCallButton("mic.slash.fill", "Mute", active = muted, enabled = showControls, onClick = onMute)
                     OngoingCallButton(
                         "record.circle",
                         "Record",
                         active = recording,
-                        enabled = recordEnabled && a > 0.5f,
+                        enabled = recordEnabled,
                         onClick = onRecord,
                     )
                     CallMenu(
                         expanded = moreExpanded,
                         onExpandedChange = onMoreExpandedChange,
                         items = moreItems,
-                        enabled = a > 0.5f,
+                        enabled = showControls,
                         symbol = "ellipsis",
                         label = "More",
                     )
@@ -1586,8 +1586,8 @@ private fun CallLayout(
             }
         }
 
-        // Slot 5: the single decline / end glass pill plus the stationary
-        // speaker and dial-pad buttons, aligned under Mute and More.
+        // Slot 5: end/answer morph is always visible. Speaker/dial-pad stay
+        // answer-only to avoid overlapping the incoming answer/decline buttons.
         Box(Modifier.fillMaxWidth().height(70.dp)) {
             if (showButtons && showControls) {
                 Row(

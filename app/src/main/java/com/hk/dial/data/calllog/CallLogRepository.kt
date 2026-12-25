@@ -41,6 +41,9 @@ class CallLogRepository private constructor(appContext: Context) {
     private val _endReached = MutableStateFlow(false)
     val endReached: StateFlow<Boolean> = _endReached.asStateFlow()
 
+    private val _missedNewCount = MutableStateFlow(0)
+    val missedNewCount: StateFlow<Int> = _missedNewCount.asStateFlow()
+
     private val refreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val loadMutex = Mutex()
 
@@ -55,19 +58,19 @@ class CallLogRepository private constructor(appContext: Context) {
         scope.launch {
             refreshRequests.collectLatest {
                 _loading.value = _entries.value.isEmpty()
-                val loaded = runCatching {
+                val (loaded, missedCount) = runCatching {
                     withContext(Dispatchers.IO) {
                         val limit = maxOf(pageSize, loadedCount)
-                        queryPage(limit, 0, null, null)
+                        val page = queryPage(limit, 0, null, null)
+                        page to queryMissedNewCount()
                     }
-                }.getOrDefault(null)
+                }.getOrDefault(null to null)
                 if (loaded != null) {
                     _entries.value = loaded
                     loadedCount = loaded.size
-                    _endReached.value = loaded.size < maxOf(pageSize, loadedCount.coerceAtLeast(pageSize))
-                    // if we asked for limit and got less, end reached
                     _endReached.value = loaded.size < maxOf(pageSize, loadedCount)
                 }
+                if (missedCount != null) _missedNewCount.value = missedCount
                 _loading.value = false
             }
         }
@@ -166,6 +169,7 @@ class CallLogRepository private constructor(appContext: Context) {
             CallLog.Calls.GEOCODED_LOCATION,
             CallLog.Calls.NUMBER_PRESENTATION,
             CallLog.Calls.IS_READ,
+            CallLog.Calls.NEW,
             CallLog.Calls.FEATURES,
             CallLog.Calls.PHONE_ACCOUNT_ID,
             CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME,
@@ -195,6 +199,7 @@ class CallLogRepository private constructor(appContext: Context) {
                 val locationCol = cursor.getColumnIndex(CallLog.Calls.GEOCODED_LOCATION)
                 val presentationCol = cursor.getColumnIndex(CallLog.Calls.NUMBER_PRESENTATION)
                 val readCol = cursor.getColumnIndex(CallLog.Calls.IS_READ)
+                val newCol = cursor.getColumnIndex(CallLog.Calls.NEW)
                 val featuresCol = cursor.getColumnIndex(CallLog.Calls.FEATURES)
                 val accountIdCol = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID)
                 val accountComponentCol = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME)
@@ -228,6 +233,7 @@ class CallLogRepository private constructor(appContext: Context) {
                         features = cursor.getIntOrDefault(featuresCol, 0),
                         countryIso = country,
                         matchKey = phoneMatchKey(number, country),
+                        isNew = cursor.getIntOrDefault(newCol, 0) == 1,
                     )
                 }
             }
@@ -256,6 +262,38 @@ class CallLogRepository private constructor(appContext: Context) {
         }.getOrDefault(0)
         if (deleted > 0) requestRefresh()
         deleted
+    }
+
+    fun markMissedNewAsRead() {
+        scope.launch {
+            val updated = runCatching {
+                withContext(Dispatchers.IO) {
+                    val values = android.content.ContentValues().apply {
+                        put(CallLog.Calls.IS_READ, 1)
+                        put(CallLog.Calls.NEW, 0)
+                    }
+                    resolver.update(
+                        CallLog.Calls.CONTENT_URI,
+                        values,
+                        "${CallLog.Calls.NEW} = 1 AND (${CallLog.Calls.TYPE} = ? OR ${CallLog.Calls.TYPE} = ?)",
+                        arrayOf(
+                            CallLog.Calls.MISSED_TYPE.toString(),
+                            CallLog.Calls.REJECTED_TYPE.toString(),
+                        ),
+                    )
+                }
+            }.getOrDefault(0)
+            if (updated > 0) requestRefresh() else _missedNewCount.value = 0
+        }
+    }
+
+    private fun queryMissedNewCount(): Int {
+        val projection = arrayOf(CallLog.Calls._ID)
+        val selection = "${CallLog.Calls.NEW} = 1 AND (${CallLog.Calls.TYPE} = ? OR ${CallLog.Calls.TYPE} = ?)"
+        val args = arrayOf(CallLog.Calls.MISSED_TYPE.toString(), CallLog.Calls.REJECTED_TYPE.toString())
+        return runCatching {
+            resolver.query(CallLog.Calls.CONTENT_URI, projection, selection, args, null)?.use { it.count } ?: 0
+        }.getOrDefault(0)
     }
 
     companion object {

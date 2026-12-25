@@ -81,6 +81,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.hk.dial.ui.components.DialText
 import com.hk.dial.telecom.CallNotifications
+import com.hk.dial.data.calllog.CallLogRepository
+import androidx.compose.runtime.collectAsState
+import io.github.neoruaa.glasmio.ui.GlasmioBarButtonItemBadge
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
@@ -164,13 +167,24 @@ fun RootShell(
         }
     }
 
+    val callLogRepo = remember { CallLogRepository.get(context) }
+    val missedNewCount by callLogRepo.missedNewCount.collectAsState()
+    LaunchedEffect(tab) {
+        if (tab == DialTab.Recents) {
+            callLogRepo.markMissedNewAsRead()
+        }
+    }
     val compactProgress = remember { mutableStateOf(0f) }
-    val tabItems = remember(tab) {
+    val tabItems = remember(tab, missedNewCount) {
         DialTab.entries.map {
+            val badge = if (it == DialTab.Recents && missedNewCount > 0) {
+                GlasmioBarButtonItemBadge.badgeWithCount(missedNewCount)
+            } else null
             GlasmioTabItem(
                 key = it,
                 label = it.label,
                 symbol = if (it == tab) it.selectedSymbol else it.symbol,
+                badge = badge,
             )
         }
     }

@@ -306,7 +306,11 @@ object CallNotifications {
                     speaker,
                 ).build(),
             )
-        val connectedAt = call.connectedAt
+        val connectedAt = if (isConference) {
+            CallRegistry.conferenceConnectedAt(call) ?: call.connectedAt
+        } else {
+            call.connectedAt
+        }
         if (connectedAt != null && (call.state == Call.STATE_ACTIVE || call.state == Call.STATE_HOLDING)) {
             builder.setUsesChronometer(true)
             builder.setWhen(connectedAt)

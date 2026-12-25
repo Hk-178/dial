@@ -68,6 +68,8 @@ object CallRegistry {
     // Every call that ever joined the current conference, kept even after
     // Telecom detaches it, so End can still disconnect it.
     private val conferenceMembers = mutableSetOf<Call>()
+    // Earliest connect time seen for a conference call (by conference Call).
+    private val conferenceStart = mutableMapOf<Call, Long>()
     private val disconnectedLogged = mutableSetOf<Call>()
     // Ringing calls already checked against the block list.
     private val blockedRejected = mutableSetOf<Call>()
@@ -138,6 +140,7 @@ object CallRegistry {
         calls = calls.filter { it.call !== call }
         callIds.remove(call)
         connectTimes.remove(call)
+        conferenceStart.remove(call)
         seenRinging.remove(call)
         answeredCalls.remove(call)
         missedNotified.remove(call)
@@ -364,6 +367,25 @@ object CallRegistry {
             .sortedBy { it.creationTime }
     }
 
+    /** Earliest connect time across a conference and its known members. */
+    fun conferenceConnectedAt(call: TelecomCall): Long? {
+        val candidates = mutableListOf<Long>()
+        call.connectedAt?.let { candidates += it }
+        conferenceStart[call.call]?.let { candidates += it }
+        if (call.isConference) {
+            conferenceChildren(call).forEach { child ->
+                child.connectedAt?.let { candidates += it }
+                conferenceStart[child.call]?.let { candidates += it }
+            }
+        }
+        val parent = runCatching { call.call.parent }.getOrNull()
+        if (parent != null) {
+            conferenceStart[parent]?.let { candidates += it }
+            calls.firstOrNull { it.call === parent }?.connectedAt?.let { candidates += it }
+        }
+        return candidates.minOrNull()
+    }
+
     fun canDropFromConference(call: TelecomCall): Boolean =
         call.call.details?.can(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE) == true
 
@@ -460,6 +482,19 @@ object CallRegistry {
         }
         if (snapshot.incoming && state == Call.STATE_RINGING) seenRinging += call
         if (state == Call.STATE_ACTIVE) answeredCalls += call
+        if (connectedAt != null) {
+            val parentCall = parent
+            val confKey = when {
+                snapshot.isConference -> call
+                parentCall != null -> parentCall
+                children.isNotEmpty() -> call
+                else -> null
+            }
+            if (confKey != null) {
+                val prev = conferenceStart[confKey]
+                if (prev == null || connectedAt < prev) conferenceStart[confKey] = connectedAt
+            }
+        }
         if ((state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) && disconnectedLogged.add(call)) {
             Log.i(TAG, "Disconnecting: ${describe(call)}")
         }
