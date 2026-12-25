@@ -134,12 +134,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     var addCallOpen by remember { mutableStateOf(false) }
     var showContactPicker by remember { mutableStateOf(false) }
     var newCallMode by remember { mutableStateOf(false) }
-    var entered by remember { mutableStateOf("") }
     var conferenceExpanded by remember { mutableStateOf(false) }
-    // DTMF is played while a key is down and stopped on release, after a minimum length.
-    var pressedDigit by remember { mutableStateOf<Char?>(null) }
-    var pressedAt by remember { mutableStateOf(0L) }
-    var dtmfStopJob by remember { mutableStateOf<Job?>(null) }
     val recordingState = rememberCallRecording(context, call.number, active)
     val recording = recordingState.recording
     var showRolePrompt by remember { mutableStateOf(false) }
@@ -154,6 +149,13 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     // 0 = normal call header + on-hold bar, 1 = single "Conference call" title.
     val conferenceMorph = remember { Animatable(if (conference) 1f else 0f) }
     val scope = rememberCoroutineScope()
+    val keypadTonesEnabled = remember {
+        context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE).getBoolean("keypad_tones", true)
+    }
+    val dtmf = remember { CallDtmfState(scope, call, newCallMode, keypadTonesEnabled) }
+    dtmf.call = call
+    dtmf.newCallMode = newCallMode
+    dtmf.keypadTonesEnabled = keypadTonesEnabled
 
     // Other live calls, excluding conference children already represented by their parent.
     val otherCalls = CallRegistry.calls.filter {
@@ -289,56 +291,10 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
         roleLauncher.launch(intent)
     }
 
-    val keypadTonesEnabled = remember { context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE).getBoolean("keypad_tones", true) }
     DisposableEffect(Unit) {
         onDispose {
             DialTonePlayer.stop()
             if (!newCallMode) runCatching { CallRegistry.stopDtmf(call.call) }
-        }
-    }
-
-    fun finishDigitTone(digit: Char) {
-        if (pressedDigit != digit) return
-        pressedDigit = null
-        DialTonePlayer.stop()
-        if (!newCallMode) CallRegistry.stopDtmf(call.call)
-    }
-
-    fun startDigitTone(digit: Char) {
-        dtmfStopJob?.cancel()
-        dtmfStopJob = null
-        if (pressedDigit != null) {
-            DialTonePlayer.stop()
-            if (!newCallMode) CallRegistry.stopDtmf(call.call)
-        }
-        entered += digit
-        pressedDigit = digit
-        pressedAt = SystemClock.uptimeMillis()
-        if (keypadTonesEnabled) DialTonePlayer.start(digit)
-        if (!newCallMode) CallRegistry.playDtmf(call.call, digit)
-    }
-
-    fun stopDigitTone() {
-        val digit = pressedDigit ?: return
-        val elapsed = SystemClock.uptimeMillis() - pressedAt
-        val remaining = MIN_DTMF_MILLIS - elapsed
-        if (remaining > 0) {
-            dtmfStopJob = scope.launch {
-                delay(remaining)
-                finishDigitTone(digit)
-            }
-        } else {
-            finishDigitTone(digit)
-        }
-    }
-
-    fun cancelDigitTone() {
-        dtmfStopJob?.cancel()
-        dtmfStopJob = null
-        if (pressedDigit != null) {
-            pressedDigit = null
-            DialTonePlayer.stop()
-            if (!newCallMode) CallRegistry.stopDtmf(call.call)
         }
     }
 
@@ -349,12 +305,12 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     }
 
     fun closeKeypad() {
-        cancelDigitTone()
+        dtmf.cancel()
         keypadOpen = false
         addCallOpen = false
         showContactPicker = false
         newCallMode = false
-        entered = ""
+        dtmf.entered = ""
     }
 
     fun addNumber(number: String) {
@@ -488,23 +444,23 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             DtmfPad(
-                entered = entered,
+                entered = dtmf.entered,
                 addCallMode = addCallOpen,
-                onDigitPress = ::startDigitTone,
-                onDigitRelease = ::stopDigitTone,
-                onBackspace = { entered = entered.dropLast(1) },
-                onCopy = { if (entered.isNotBlank()) clipboard.setText(AnnotatedString(entered)) },
+                onDigitPress = dtmf::startDigitTone,
+                onDigitRelease = dtmf::stopDigitTone,
+                onBackspace = { dtmf.entered = dtmf.entered.dropLast(1) },
+                onCopy = { if (dtmf.entered.isNotBlank()) clipboard.setText(AnnotatedString(dtmf.entered)) },
                 onCut = {
-                    if (entered.isNotBlank()) {
-                        clipboard.setText(AnnotatedString(entered))
-                        entered = ""
+                    if (dtmf.entered.isNotBlank()) {
+                        clipboard.setText(AnnotatedString(dtmf.entered))
+                        dtmf.entered = ""
                     }
                 },
                 onPaste = {
                     val pasted = clipboard.getText()?.text?.filter { it.isDigit() || it in "*#+" }.orEmpty()
-                    if (pasted.isNotBlank()) entered += pasted
+                    if (pasted.isNotBlank()) dtmf.entered += pasted
                 },
-                onCall = { if (entered.isNotBlank()) addNumber(entered) else closeKeypad() },
+                onCall = { if (dtmf.entered.isNotBlank()) addNumber(dtmf.entered) else closeKeypad() },
                 onOpenContacts = { showContactPicker = true },
                 onEndCall = {
                     recordingState.stop()
