@@ -134,20 +134,11 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     var addCallOpen by remember { mutableStateOf(false) }
     var showContactPicker by remember { mutableStateOf(false) }
     var newCallMode by remember { mutableStateOf(false) }
-    var conferenceExpanded by remember { mutableStateOf(false) }
     val recordingState = rememberCallRecording(context, call.number, active)
     val recording = recordingState.recording
     var showRolePrompt by remember { mutableStateOf(false) }
     var speakerMenuOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
-    // 0 = incoming two-button layout, 1 = merged End pill / ongoing layout.
-    var answerCommitted by remember { mutableStateOf(!ringing) }
-    // Set while a decline/end is in flight, so a fast second tap can neither
-    // answer a call being rejected nor end one being answered.
-    var ending by remember { mutableStateOf(false) }
-    val answerMorph = remember { Animatable(if (ringing) 0f else 1f) }
-    // 0 = normal call header + on-hold bar, 1 = single "Conference call" title.
-    val conferenceMorph = remember { Animatable(if (conference) 1f else 0f) }
     val scope = rememberCoroutineScope()
     val keypadTonesEnabled = remember {
         context.getSharedPreferences("dial_settings", Context.MODE_PRIVATE).getBoolean("keypad_tones", true)
@@ -168,120 +159,8 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
         ?: otherCalls.firstOrNull { it.state == Call.STATE_ACTIVE }
         ?: otherCalls.firstOrNull()
     val conferenceParticipants = if (call.isConference) CallRegistry.conferenceChildren(call) else emptyList()
-    // Keep the last visible caller / participant snapshots so the merge and drop
-    // animations have something to fade and travel even after Telecom drops them.
-    var transitionBackgroundCall by remember { mutableStateOf(backgroundCall) }
-    var transitionParticipants by remember { mutableStateOf(conferenceParticipants) }
-    // Freeze the background seed across conference transitions so dropping one
-    // caller does not flash the wallpaper. Timing comes from the call itself.
-    var stableBackgroundNumber by remember { mutableStateOf(call.number) }
-    // A call arriving during a call gets the incoming caller's wallpaper and
-    // slides its header in instead of popping over the ongoing call.
-    LaunchedEffect(ringing, call.number) { if (ringing) stableBackgroundNumber = call.number }
-    val incomingSlide = remember { Animatable(1f) }
-    LaunchedEffect(ringing) {
-        if (ringing) {
-            incomingSlide.snapTo(0f)
-            if (gpuMode.minimalAnimations) incomingSlide.snapTo(1f)
-            else incomingSlide.animateTo(1f, morphSpec(gpuMode))
-        } else {
-            incomingSlide.snapTo(1f)
-        }
-    }
-    LaunchedEffect(backgroundCall, conference) {
-        // Keep the last caller only during a conference transition; a waiting
-        // call that ends unanswered must clear the bar, not stay as "Swap".
-        if (backgroundCall != null) transitionBackgroundCall = backgroundCall
-        else if (!conference) transitionBackgroundCall = null
-    }
-    LaunchedEffect(conferenceParticipants) {
-        if (conferenceParticipants.isNotEmpty()) transitionParticipants = conferenceParticipants
-    }
-
-    // Proximity screen-off only while talking on the earpiece and no in-call
-    // picker/pad covers the screen. Speaker, wired headset and Bluetooth leave
-    // the screen alone; the lock is always released on route change and dispose.
-    val proximityWakeLock = remember {
-        val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        runCatching {
-            power?.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Dial:proximity")
-                ?.apply { setReferenceCounted(false) }
-        }.getOrNull()
-    }
-    val proximityActive = !ringing && !dialing && !keypadOpen && !showContactPicker &&
-        !moreOpen && !speakerMenuOpen &&
-        (active || held) && CallRegistry.audioRoute == CallAudioState.ROUTE_EARPIECE
-    DisposableEffect(proximityActive) {
-        if (proximityActive) runCatching { proximityWakeLock?.acquire() }
-        onDispose {
-            runCatching { if (proximityWakeLock?.isHeld == true) proximityWakeLock.release() }
-        }
-    }
-
-    fun startAnswer() {
-        if (answerCommitted || ending || !ringing) return
-        // Commit the answer first; the merge animation only starts once Telecom
-        // accepted it, and the two buttons separate again if it did not.
-        if (!CallRegistry.answer(call.call)) {
-            Toast.makeText(context, "Could not answer the call", Toast.LENGTH_SHORT).show()
-            scope.launch { answerMorph.animateTo(0f, morphSpec(gpuMode)) }
-            return
-        }
-        answerCommitted = true
-        if (gpuMode.minimalAnimations) {
-            scope.launch { answerMorph.snapTo(1f) }
-        } else {
-            scope.launch { answerMorph.animateTo(1f, morphSpec(gpuMode)) }
-        }
-    }
-
-    LaunchedEffect(ringing) {
-        if (ringing) {
-            answerCommitted = false
-            answerMorph.snapTo(0f)
-        } else if (answerMorph.value < 1f) {
-            // The call is no longer ringing - it may have been answered from the
-            // overlay or the notification - so always finish the merge. Otherwise
-            // the incoming layout would stay on screen with a dead Answer button.
-            answerCommitted = true
-            if (gpuMode.minimalAnimations) answerMorph.snapTo(1f)
-            else answerMorph.animateTo(1f, morphSpec(gpuMode))
-        }
-    }
-
-    // Answering can be silently ignored (e.g. the call was already gone). If the
-    // call is still ringing a few seconds later, undo the merge.
-    LaunchedEffect(answerCommitted, ringing) {
-        if (!answerCommitted || !ringing) return@LaunchedEffect
-        delay(4000)
-        if (answerCommitted && ringing) {
-            answerCommitted = false
-            answerMorph.animateTo(0f, morphSpec(gpuMode))
-        }
-    }
-
-    // A decline/end that never lands would otherwise leave the buttons dead.
-    LaunchedEffect(ending) {
-        if (!ending) return@LaunchedEffect
-        delay(3000)
-        ending = false
-    }
-
-    LaunchedEffect(conference) {
-        val target = if (conference) 1f else 0f
-        if (gpuMode.minimalAnimations) {
-            conferenceMorph.snapTo(target)
-        } else {
-            conferenceMorph.animateTo(target, morphSpec(gpuMode))
-        }
-        stableBackgroundNumber = call.number
-        if (!conference) {
-            conferenceExpanded = false
-            transitionBackgroundCall = null
-            transitionParticipants = emptyList()
-        }
-    }
-
+    val transitions = rememberCallTransitions(call, ringing, conference, gpuMode, backgroundCall, conferenceParticipants)
+    CallScreenProximity(context, ringing, dialing, active, held, keypadOpen, showContactPicker, moreOpen, speakerMenuOpen)
     val roleManager = remember { context.getSystemService(RoleManager::class.java) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
     fun requestDefaultDialer() {
@@ -355,7 +234,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
             CallBackground(
                 wallpaper = wallpaper,
                 photo = photo,
-                number = stableBackgroundNumber,
+                number = transitions.stableBackgroundNumber,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -378,18 +257,18 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                     held -> "On hold"
                     else -> "Ongoing call"
                 },
-                showIncomingHeader = ringing || dialing || selectingAccount || answerMorph.value < 1f,
-                answerProgress = answerMorph.value,
-                incomingSlide = incomingSlide.value,
+                showIncomingHeader = ringing || dialing || selectingAccount || transitions.answerMorph.value < 1f,
+                answerProgress = transitions.answerMorph.value,
+                incomingSlide = transitions.incomingSlide.value,
                 conference = conference,
-                conferenceProgress = conferenceMorph.value,
+                conferenceProgress = transitions.conferenceMorph.value,
                 participants = conferenceParticipants,
-                fallbackParticipants = transitionParticipants,
-                conferenceExpanded = conferenceExpanded,
-                onToggleConference = { conferenceExpanded = !conferenceExpanded },
+                fallbackParticipants = transitions.transitionParticipants,
+                conferenceExpanded = transitions.conferenceExpanded,
+                onToggleConference = { transitions.conferenceExpanded = !transitions.conferenceExpanded },
                 nowMillis = nowMillis,
-                ending = ending,
-                backgroundCall = transitionBackgroundCall,
+                ending = transitions.ending,
+                backgroundCall = transitions.transitionBackgroundCall,
                 onSwapBackground = { other ->
                     if (other.state == Call.STATE_RINGING) CallRegistry.answer(other.call)
                     else CallRegistry.toggleHold(other.call)
@@ -414,9 +293,9 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 },
                 onDialPad = { openKeypad(addCall = false) },
                 onEndOrDecline = {
-                    if (!ending) {
-                        ending = true
-                        if (ringing && !answerCommitted) {
+                    if (!transitions.ending) {
+                        transitions.ending = true
+                        if (ringing && !transitions.answerCommitted) {
                             CallRegistry.decline(call.call)
                         } else {
                             recordingState.stop()
@@ -425,7 +304,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                         onDismiss()
                     }
                 },
-                onAnswer = ::startAnswer,
+                onAnswer = { transitions.startAnswer(call, context, scope, gpuMode, ringing) },
             )
         }
 
