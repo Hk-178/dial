@@ -364,79 +364,34 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     }
 
-    if (showUpdateSheet) {
-        UpdateSheet(
-            state = updateState,
-            downloading = downloading,
-            downloadProgress = downloadProgress,
-            downloadedApk = downloadedApk,
-            onDismiss = { if (!downloading) showUpdateSheet = false },
-            onDownload = { release -> startDownload(release) },
-            onInstall = { file -> installApk(file) },
-        )
-    }
-
-    GlasmioAlertDialog(
-        visible = showMoveConfirm,
-        title = "Move local contacts?",
-        message = "$localContactCount contact${if (localContactCount == 1) "" else "s"} stored only on this phone will be moved to ${defaultAccount.label}. Contacts already in that account with the same number are skipped.",
-        onDismissRequest = { showMoveConfirm = false },
-        buttons = listOf(
-            GlasmioAlertButtonSpec(
-                label = "Cancel",
-                onClick = { showMoveConfirm = false },
-                role = GlasmioAlertButtonRole.Cancel,
-            ),
-            GlasmioAlertButtonSpec(
-                label = "Move",
-                onClick = {
-                    showMoveConfirm = false
-                    moveLocalContacts(defaultAccount)
-                },
-                role = GlasmioAlertButtonRole.Default,
-            ),
-        ),
+    SettingsDialogs(
+        context = context,
+        showUpdateSheet = showUpdateSheet,
+        updateState = updateState,
+        downloading = downloading,
+        downloadProgress = downloadProgress,
+        downloadedApk = downloadedApk,
+        showMoveConfirm = showMoveConfirm,
+        localContactCount = localContactCount,
+        defaultAccount = defaultAccount,
+        showRemoveDefaultWallpaper = showRemoveDefaultWallpaper,
+        updateAlert = updateAlert,
+        onDismissUpdateSheet = { if (!downloading) showUpdateSheet = false },
+        onDownload = { release -> startDownload(release) },
+        onInstall = { file -> installApk(file) },
+        onDismissMoveConfirm = { showMoveConfirm = false },
+        onConfirmMove = { moveLocalContacts(defaultAccount) },
+        onDismissRemoveDefaultWallpaper = { showRemoveDefaultWallpaper = false },
+        onConfirmRemoveDefaultWallpaper = {
+            com.hk.dial.data.contacts.CallWallpaperStore.removeDefault(context)
+            defaultWallpaper = false
+            showRemoveDefaultWallpaper = false
+        },
+        onDismissUpdateAlert = { updateAlert = null },
     )
 
-    GlasmioAlertDialog(
-        visible = showRemoveDefaultWallpaper,
-        title = "Remove default wallpaper?",
-        message = "This will remove the default call wallpaper. Contacts with custom wallpapers will keep them.",
-        onDismissRequest = { showRemoveDefaultWallpaper = false },
-        buttons = listOf(
-            GlasmioAlertButtonSpec(
-                label = "Cancel",
-                onClick = { showRemoveDefaultWallpaper = false },
-                role = GlasmioAlertButtonRole.Cancel,
-            ),
-            GlasmioAlertButtonSpec(
-                label = "Remove",
-                onClick = {
-                    com.hk.dial.data.contacts.CallWallpaperStore.removeDefault(context)
-                    defaultWallpaper = false
-                    showRemoveDefaultWallpaper = false
-                },
-                role = GlasmioAlertButtonRole.Destructive,
-            ),
-        ),
-    )
-
-    GlasmioAlertDialog(
-        visible = updateAlert != null,
-        title = "Updates",
-        message = updateAlert,
-        onDismissRequest = { updateAlert = null },
-        buttons = listOf(
-            GlasmioAlertButtonSpec(
-                label = "OK",
-                onClick = { updateAlert = null },
-                role = GlasmioAlertButtonRole.Cancel,
-            )
-        ),
-    )
 
 }
 
 
 
-/** Small markdown subset used by GitHub release notes: headings, lists, quotes and bold. */
