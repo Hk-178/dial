@@ -273,300 +273,39 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 DialText("Settings", style = IosTypography.largeTitle, color = colors.content)
             }
+            SettingsSections(
+                context = context,
+                prefs = prefs,
+                keypadTones = keypadTones,
+                haptics = haptics,
+                autoRecord = autoRecord,
+                autoCheckUpdates = autoCheckUpdates,
+                sortOrder = sortOrder,
+                nameFormat = nameFormat,
+                contactAccounts = contactAccounts,
+                defaultAccount = defaultAccount,
+                localContactCount = localContactCount,
+                isDefaultDialer = isDefaultDialer,
+                roleManager = roleManager,
+                roleLauncher = roleLauncher,
+                notificationPriority = notificationPriority,
+                canUseFullScreenIntent = canUseFullScreenIntent,
+                defaultWallpaper = defaultWallpaper,
+                onDefaultAccountChange = { account ->
+                    defaultAccount = account
+                    ContactAccounts.saveDefault(context, account)
+                },
+                onShowGpuMode = { showGpuMode = true },
+                onShowMoveConfirm = { showMoveConfirm = true },
+                onCheckForUpdates = { checkForUpdates() },
+                onPickWallpaper = { pickWallpaper.launch("image/*") },
+                onShowRemoveDefaultWallpaper = { showRemoveDefaultWallpaper = true },
+                onShowRingtones = { showRingtones = true },
+                onShowPermissions = { showPermissions = true },
+                onShowAbout = { showAbout = true },
+                onShowLogs = { showLogs = true },
+            )
 
-            Spacer(Modifier.height(20.dp))
-            DialText("Sounds & Haptics", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "Keypad tones",
-                    showTopSeparator = false,
-                    trailing = {
-                        GlasmioSwitch(checked = keypadTones.value, onCheckedChange = {
-                            keypadTones.value = it
-                            prefs.edit().putBoolean("keypad_tones", it).apply()
-                        })
-                    },
-                )
-                GlasmioListRow(
-                    title = "Haptic feedback",
-                    trailing = {
-                        GlasmioSwitch(checked = haptics.value, onCheckedChange = {
-                            haptics.value = it
-                            prefs.edit().putBoolean("haptics", it).apply()
-                        })
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("Performance", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "GPU compatibility mode",
-                    subtitle = if (com.hk.dial.ui.scale.PerfMode.enabled) com.hk.dial.ui.scale.PerfMode.mode.label else "Off",
-                    systemName = "speedometer",
-                    showTopSeparator = false,
-                    onClick = { showGpuMode = true },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("Contacts", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioMenu(
-                    expanded = accountMenuExpanded,
-                    onExpandedChange = { accountMenuExpanded = it },
-                    itemCount = contactAccounts.size,
-                    reserveCheckmarkSpace = true,
-                    menuWidth = 300.dp,
-                    anchor = { open ->
-                        GlasmioListRow(
-                            title = "New contacts save to",
-                            systemName = "person.crop.circle.badge.plus",
-                            showTopSeparator = false,
-                            showDisclosure = true,
-                            onClick = open,
-                            trailing = {
-                                // Only the email ellipsizes; the option name keeps its space.
-                                DialText(
-                                    defaultAccount.label,
-                                    style = IosTypography.body,
-                                    color = colors.secondaryContent,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 150.dp),
-                                )
-                            },
-                        )
-                    },
-                ) { backdrop, close ->
-                    contactAccounts.forEach { account ->
-                        GlasmioMenuItem(
-                            title = account.label,
-                            subtitle = if (account.isLocal) "Stored on this phone" else null,
-                            onClick = {
-                                defaultAccount = account
-                                ContactAccounts.saveDefault(context, account)
-                                close()
-                            },
-                            checked = account.key == defaultAccount.key,
-                            backdrop = backdrop,
-                        )
-                    }
-                }
-                if (!defaultAccount.isLocal && localContactCount > 0) {
-                    GlasmioListRow(
-                        title = "Move local contacts",
-                        subtitle = "$localContactCount on this phone · duplicates are skipped",
-                        systemName = "arrow.right.circle",
-                        onClick = { showMoveConfirm = true },
-                    )
-                }
-                GlasmioMenu(
-                    expanded = sortMenuExpanded,
-                    onExpandedChange = { sortMenuExpanded = it },
-                    itemCount = 2,
-                    reserveCheckmarkSpace = true,
-                    anchor = { open ->
-                        GlasmioListRow(
-                            title = "Contact sort order",
-                            detail = sortOrder.value,
-                            onClick = open,
-                        )
-                    },
-                ) { backdrop, close ->
-                    listOf("First name", "Last name").forEach { option ->
-                        GlasmioMenuItem(
-                            title = option,
-                            onClick = {
-                                sortOrder.value = option
-                                prefs.edit().putString("sort_order", option).apply()
-                                close()
-                            },
-                            checked = sortOrder.value == option,
-                            backdrop = backdrop,
-                        )
-                    }
-                }
-                GlasmioMenu(
-                    expanded = formatMenuExpanded,
-                    onExpandedChange = { formatMenuExpanded = it },
-                    itemCount = 2,
-                    reserveCheckmarkSpace = true,
-                    anchor = { open ->
-                        GlasmioListRow(
-                            title = "Name display format",
-                            detail = nameFormat.value,
-                            onClick = open,
-                        )
-                    },
-                ) { backdrop, close ->
-                    listOf("First name first", "Last name first").forEach { option ->
-                        GlasmioMenuItem(
-                            title = option,
-                            onClick = {
-                                nameFormat.value = option
-                                prefs.edit().putString("name_format", option).apply()
-                                close()
-                            },
-                            checked = nameFormat.value == option,
-                            backdrop = backdrop,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("Calling", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "Default dialer",
-                    subtitle = if (isDefaultDialer) "Dial handles your calls" else "Set Dial as your phone app",
-                    systemName = "phone.fill",
-                    detail = if (isDefaultDialer) "On" else "Off",
-                    showTopSeparator = false,
-                    onClick = if (isDefaultDialer) null else ({
-                        val manager = roleManager
-                        if (manager != null) {
-                            runCatching { roleLauncher.launch(manager.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }
-                        }
-                    }),
-                )
-                GlasmioListRow(
-                    title = "Call notification priority",
-                    subtitle = "Heads-up and full-screen incoming alerts",
-                    systemName = "bell.badge",
-                    detail = notificationPriority,
-                    showTopSeparator = true,
-                    onClick = { CallNotifications.openSettings(context) },
-                )
-                if (!canUseFullScreenIntent) {
-                    GlasmioListRow(
-                        title = "Full-screen call alerts",
-                        subtitle = "Show incoming calls over the lock screen",
-                        systemName = "phone.fill",
-                        detail = "Off",
-                        showTopSeparator = true,
-                        onClick = { CallNotifications.openFullScreenIntentSettings(context) },
-                    )
-                }
-                GlasmioListRow(
-                    title = "Auto record calls",
-                    subtitle = "Start recording when a call connects",
-                    systemName = "record.circle",
-                    showTopSeparator = true,
-                    trailing = {
-                        GlasmioSwitch(checked = autoRecord.value, onCheckedChange = {
-                            autoRecord.value = it
-                            prefs.edit().putBoolean("auto_record_calls", it).apply()
-                        })
-                    },
-                )
-                GlasmioListRow(
-                    title = "Call recording access",
-                    subtitle = "Enable Dial accessibility for better recording",
-                    systemName = "mic.fill",
-                    showTopSeparator = true,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("Updates", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "Auto-check for updates",
-                    subtitle = "Check GitHub releases when opening settings",
-                    showTopSeparator = false,
-                    trailing = {
-                        GlasmioSwitch(checked = autoCheckUpdates.value, onCheckedChange = {
-                            autoCheckUpdates.value = it
-                            UpdateChecker.setAutoCheck(context, it)
-                        })
-                    },
-                )
-                GlasmioListRow(
-                    title = "Check for updates",
-                    subtitle = "See the latest release on GitHub",
-                    systemName = "arrow.down.circle",
-                    showTopSeparator = true,
-                    onClick = { checkForUpdates() },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("Ringtone", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "System ringtone",
-                    subtitle = "Open system sound settings",
-                    systemName = "speaker.wave.2",
-                    showTopSeparator = false,
-                    onClick = { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } },
-                )
-                GlasmioListRow(
-                    title = "Custom contact ringtones",
-                    subtitle = "Contacts with a custom ringtone",
-                    systemName = "music.note",
-                    showTopSeparator = true,
-                    onClick = { showRingtones = true },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("Wallpaper", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "Default call wallpaper",
-                    subtitle = if (defaultWallpaper) "Applied to contacts without custom wallpaper" else "Choose a wallpaper for calls",
-                    systemName = "photo",
-                    showTopSeparator = false,
-                    onClick = { pickWallpaper.launch("image/*") },
-                )
-                if (defaultWallpaper) {
-                    GlasmioListRow(
-                        title = "Remove default wallpaper",
-                        systemName = "trash",
-                        showTopSeparator = true,
-                        onClick = { showRemoveDefaultWallpaper = true },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("Permissions", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "App permissions",
-                    subtitle = "Check required permissions and access",
-                    systemName = "checkmark.shield",
-                    showTopSeparator = false,
-                    onClick = { showPermissions = true },
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            DialText("About", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = "About",
-                    subtitle = "Version, credits, and licences",
-                    systemName = "info.circle",
-                    showTopSeparator = false,
-                    onClick = { showAbout = true },
-                )
-                GlasmioListRow(
-                    title = "Crash & logs",
-                    subtitle = "Copy crash log or logcat",
-                    systemName = "doc.text.magnifyingglass",
-                    showTopSeparator = true,
-                    onClick = { showLogs = true },
-                )
-            }
         }
 
         AnimatedVisibility(
