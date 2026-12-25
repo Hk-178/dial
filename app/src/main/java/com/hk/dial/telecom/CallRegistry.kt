@@ -40,7 +40,7 @@ data class TelecomCall(
  * actions the in-call UI needs. Only populated while Dial holds the dialer role.
  */
 object CallRegistry {
-    private const val TAG = "DialCalls"
+    internal const val TAG = "DialCalls"
 
     var service by mutableStateOf<InCallService?>(null)
         private set
@@ -58,18 +58,18 @@ object CallRegistry {
         private set
 
     private val callbacks = mutableMapOf<Call, Call.Callback>()
-    private val callIds = mutableMapOf<Call, Long>()
+    internal val callIds = mutableMapOf<Call, Long>()
     private var nextCallId = 1L
     private val seenRinging = mutableSetOf<Call>()
-    private val answeredCalls = mutableSetOf<Call>()
+    internal val answeredCalls = mutableSetOf<Call>()
     private val missedNotified = mutableSetOf<Call>()
     private val connectTimes = mutableMapOf<Call, Long>()
     private val countryByAccount = mutableMapOf<PhoneAccountHandle?, String>()
     // Every call that ever joined the current conference, kept even after
     // Telecom detaches it, so End can still disconnect it.
-    private val conferenceMembers = mutableSetOf<Call>()
+    internal val conferenceMembers = mutableSetOf<Call>()
     // Earliest connect time seen for a conference call (by conference Call).
-    private val conferenceStart = mutableMapOf<Call, Long>()
+    internal val conferenceStart = mutableMapOf<Call, Long>()
     private val disconnectedLogged = mutableSetOf<Call>()
     // Ringing calls already checked against the block list.
     private val blockedRejected = mutableSetOf<Call>()
@@ -128,7 +128,7 @@ object CallRegistry {
 
     fun remove(call: Call) {
         val snapshot = calls.firstOrNull { it.call === call }
-        Log.i(TAG, "Drop: ${describe(call)}")
+        Log.i(TAG, "Drop: ${describeCall(call)}")
         maybeShowMissed(call, snapshot)
         callbacks.remove(call)?.let { callback ->
             try {
@@ -197,226 +197,7 @@ object CallRegistry {
         }
     }
 
-    /** Answers [call]; returns false when Telecom rejected the request. */
-    fun answer(call: Call): Boolean = try {
-        call.answer(VideoProfile.STATE_AUDIO_ONLY)
-        answeredCalls += call
-        true
-    } catch (t: Throwable) {
-        Log.e(TAG, "answer failed", t)
-        false
-    }
 
-    /** Rejects [call]; returns false when Telecom rejected the request. */
-    fun decline(call: Call): Boolean {
-        answeredCalls += call // handled by the user; don't classify as missed
-        return try {
-            call.reject(false, null)
-            true
-        } catch (t: Throwable) {
-            Log.e(TAG, "reject failed", t)
-            false
-        }
-    }
-
-    /**
-     * Disconnects [call]. When it is (or was) part of a conference, every
-     * remembered member still live is disconnected too - even one Telecom has
-     * already detached - while unrelated held calls are left alone.
-     * Returns false when Telecom rejected disconnecting [call] itself.
-     */
-    fun end(call: Call): Boolean {
-        val inConference = conferenceMembers.contains(call) ||
-            runCatching {
-                call.parent != null ||
-                    call.children.isNotEmpty() ||
-                    call.details?.hasProperty(Call.Details.PROPERTY_CONFERENCE) == true
-            }.getOrDefault(false)
-        val targets = linkedSetOf<Call>()
-        targets += call
-        if (inConference) {
-            conferenceMembers.filterTo(targets) { it.isLive() }
-            runCatching { call.parent }.getOrNull()?.let { if (it.isLive()) targets += it }
-            runCatching { call.children }.getOrNull()?.forEach { if (it.isLive()) targets += it }
-        }
-        Log.i(TAG, "End: ${describe(call)} conference=$inConference targets=${targets.map { describe(it) }}")
-        var primaryOk = false
-        targets.forEach { target ->
-            try {
-                target.disconnect()
-                if (target === call) primaryOk = true
-            } catch (t: Throwable) {
-                Log.e(TAG, "disconnect failed for ${describe(target)}", t)
-            }
-        }
-        return primaryOk
-    }
-
-    private fun Call.isLive(): Boolean =
-        state != Call.STATE_DISCONNECTED && state != Call.STATE_DISCONNECTING
-
-    /** Compact call identity for the conference/End logs. */
-    private fun describe(call: Call): String {
-        val details = runCatching { call.details }.getOrNull()
-        val parent = runCatching { call.parent }.getOrNull()
-        val children = runCatching { call.children }.getOrNull().orEmpty()
-        val cause = details?.disconnectCause
-        return buildString {
-            append("call#").append(callIds[call] ?: -1)
-            append(" state=").append(stateName(call.state))
-            append(" parent=").append(parent?.let { callIds[it] ?: -1 } ?: "none")
-            append(" children=").append(children.map { callIds[it] ?: -1 })
-            append(" conference=").append(details?.hasProperty(Call.Details.PROPERTY_CONFERENCE) == true)
-            if (cause != null) append(" cause=").append(cause.code).append('/').append(cause.label)
-        }
-    }
-
-    private fun stateName(state: Int): String = when (state) {
-        Call.STATE_NEW -> "NEW"
-        Call.STATE_DIALING -> "DIALING"
-        Call.STATE_RINGING -> "RINGING"
-        Call.STATE_HOLDING -> "HOLDING"
-        Call.STATE_ACTIVE -> "ACTIVE"
-        Call.STATE_DISCONNECTED -> "DISCONNECTED"
-        Call.STATE_CONNECTING -> "CONNECTING"
-        Call.STATE_DISCONNECTING -> "DISCONNECTING"
-        Call.STATE_SELECT_PHONE_ACCOUNT -> "SELECT_ACCOUNT"
-        Call.STATE_AUDIO_PROCESSING -> "AUDIO_PROCESSING"
-        else -> state.toString()
-    }
-
-    fun selectPhoneAccount(call: TelecomCall, account: PhoneAccountHandle) {
-        try {
-            call.call.phoneAccountSelected(account, false)
-        } catch (t: Throwable) {
-            Log.e(TAG, "phoneAccountSelected failed", t)
-        }
-    }
-
-    fun toggleHold(call: Call) {
-        try {
-            if (call.state == Call.STATE_HOLDING) call.unhold() else call.hold()
-        } catch (t: Throwable) {
-            Log.e(TAG, "hold/unhold failed", t)
-        }
-    }
-
-    fun playDtmf(call: Call, digit: Char) {
-        try {
-            call.playDtmfTone(digit)
-        } catch (t: Throwable) {
-            Log.e(TAG, "playDtmfTone failed", t)
-        }
-    }
-
-    fun stopDtmf(call: Call) {
-        try {
-            call.stopDtmfTone()
-        } catch (t: Throwable) {
-            Log.e(TAG, "stopDtmfTone failed", t)
-        }
-    }
-
-    fun merge(first: Call, second: Call) {
-        // Both sides are remembered before Telecom merges them, so a later End
-        // reaches them even if the conference is torn down and they detach.
-        conferenceMembers += first
-        conferenceMembers += second
-        Log.i(TAG, "Merge: first[${describe(first)}] second[${describe(second)}]")
-        try {
-            first.conference(second)
-        } catch (t: Throwable) {
-            Log.e(TAG, "conference failed", t)
-        }
-    }
-
-    /** The call the in-call surface should show: ringing, dialing, active, then held. */
-    fun displayedCall(): TelecomCall? =
-        calls.filter { it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING }
-            .minWithOrNull(
-                compareBy<TelecomCall> { displayPriority(it) }
-                    .thenBy { if (it.isConference) 0 else if (it.parentId != null) 2 else 1 }
-                    .thenBy { it.creationTime },
-            )
-
-    private fun displayPriority(call: TelecomCall): Int = when {
-        call.state == Call.STATE_RINGING -> 0
-        call.state == Call.STATE_DIALING ||
-            call.state == Call.STATE_CONNECTING ||
-            call.state == Call.STATE_SELECT_PHONE_ACCOUNT -> 1
-        call.state == Call.STATE_ACTIVE -> 2
-        call.state == Call.STATE_HOLDING -> 3
-        else -> 4
-    }
-
-    /** Merge is only offered once the second call is answered and Telecom allows it. */
-    fun canMerge(first: TelecomCall, second: TelecomCall): Boolean {
-        val firstAnswered = first.state == Call.STATE_ACTIVE || first.state == Call.STATE_HOLDING
-        val secondAnswered = second.state == Call.STATE_ACTIVE || second.state == Call.STATE_HOLDING
-        if (!firstAnswered || !secondAnswered) return false
-        if (first.state != Call.STATE_ACTIVE && second.state != Call.STATE_ACTIVE) return false
-        if (second.connectedAt == null) return false
-        val conferenceable = runCatching { first.call.conferenceableCalls }.getOrNull().orEmpty()
-        if (conferenceable.any { it === second.call }) return true
-        return first.call.details?.can(Call.Details.CAPABILITY_MERGE_CONFERENCE) == true
-    }
-
-    fun conferenceChildren(call: TelecomCall): List<TelecomCall> {
-        val children = runCatching { call.call.children }.getOrNull().orEmpty()
-        return children.mapNotNull { child -> calls.firstOrNull { it.call === child } }
-            .sortedBy { it.creationTime }
-    }
-
-    /** Earliest connect time across a conference and its known members. */
-    fun conferenceConnectedAt(call: TelecomCall): Long? {
-        val candidates = mutableListOf<Long>()
-        call.connectedAt?.let { candidates += it }
-        conferenceStart[call.call]?.let { candidates += it }
-        if (call.isConference) {
-            conferenceChildren(call).forEach { child ->
-                child.connectedAt?.let { candidates += it }
-                conferenceStart[child.call]?.let { candidates += it }
-            }
-        }
-        val parent = runCatching { call.call.parent }.getOrNull()
-        if (parent != null) {
-            conferenceStart[parent]?.let { candidates += it }
-            calls.firstOrNull { it.call === parent }?.connectedAt?.let { candidates += it }
-        }
-        return candidates.minOrNull()
-    }
-
-    fun canDropFromConference(call: TelecomCall): Boolean =
-        call.call.details?.can(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE) == true
-
-    fun canSeparateFromConference(call: TelecomCall): Boolean =
-        call.call.details?.can(Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE) == true
-
-    fun dropFromConference(call: TelecomCall) = end(call.call)
-
-    fun separateFromConference(call: TelecomCall) {
-        try {
-            call.call.splitFromConference()
-        } catch (t: Throwable) {
-            Log.e(TAG, "splitFromConference failed", t)
-        }
-    }
-
-    fun mergeConference(call: TelecomCall) {
-        try {
-            call.call.mergeConference()
-        } catch (t: Throwable) {
-            Log.e(TAG, "mergeConference failed", t)
-        }
-    }
-
-    fun swapConference(call: TelecomCall) {
-        try {
-            call.call.swapConference()
-        } catch (t: Throwable) {
-            Log.e(TAG, "swapConference failed", t)
-        }
-    }
 
     private fun countryFor(account: PhoneAccountHandle?): String {
         val context = service?.applicationContext ?: return ""
@@ -496,7 +277,7 @@ object CallRegistry {
             }
         }
         if ((state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) && disconnectedLogged.add(call)) {
-            Log.i(TAG, "Disconnecting: ${describe(call)}")
+            Log.i(TAG, "Disconnecting: ${describeCall(call)}")
         }
         maybeShowMissed(call, snapshot)
         refreshUi()
@@ -549,4 +330,28 @@ object CallRegistry {
         }
         CallNotifications.refresh(context)
     }
+
+    fun answer(call: Call): Boolean = doAnswer(call)
+    fun decline(call: Call): Boolean = doDecline(call)
+    fun end(call: Call): Boolean = doEnd(call)
+    fun selectPhoneAccount(call: TelecomCall, account: PhoneAccountHandle) = doSelectPhoneAccount(call, account)
+    fun toggleHold(call: Call) = doToggleHold(call)
+    fun playDtmf(call: Call, digit: Char) = doPlayDtmf(call, digit)
+    fun stopDtmf(call: Call) = doStopDtmf(call)
+    fun merge(first: Call, second: Call) = doMerge(first, second)
+
+    /** The call the in-call surface should show: ringing, dialing, active, then held. */
+    fun displayedCall(): TelecomCall? = doDisplayedCall()
+
+    /** Merge is only offered once the second call is answered and Telecom allows it. */
+    fun canMerge(first: TelecomCall, second: TelecomCall): Boolean = doCanMerge(first, second)
+    fun conferenceChildren(call: TelecomCall): List<TelecomCall> = doConferenceChildren(call)
+    /** Earliest connect time across a conference and its known members. */
+    fun conferenceConnectedAt(call: TelecomCall): Long? = doConferenceConnectedAt(call)
+    fun canDropFromConference(call: TelecomCall): Boolean = doCanDropFromConference(call)
+    fun canSeparateFromConference(call: TelecomCall): Boolean = doCanSeparateFromConference(call)
+    fun dropFromConference(call: TelecomCall) = doDropFromConference(call)
+    fun separateFromConference(call: TelecomCall) = doSeparateFromConference(call)
+    fun mergeConference(call: TelecomCall) = doMergeConference(call)
+    fun swapConference(call: TelecomCall) = doSwapConference(call)
 }
