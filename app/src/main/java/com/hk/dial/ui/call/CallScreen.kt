@@ -796,3 +796,1130 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
     }
 }
 
+@Composable
+private fun DtmfPad(
+    entered: String,
+    addCallMode: Boolean,
+    onDigitPress: (Char) -> Unit,
+    onDigitRelease: () -> Unit,
+    onBackspace: () -> Unit,
+    onCopy: () -> Unit,
+    onCut: () -> Unit,
+    onPaste: () -> Unit,
+    onCall: () -> Unit,
+    onOpenContacts: () -> Unit,
+    onEndCall: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.25f to Color.Black.copy(alpha = 0.8f), 1f to Color.Black))
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 18.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onClose) {
+                SfIcon("xmark", contentDescription = "Close keypad", size = 18.dp, tint = colors.content)
+            }
+            Spacer(Modifier.weight(1f))
+            DialText(if (addCallMode) "Add call" else "Keypad", style = IosTypography.headline, color = colors.content)
+            Spacer(Modifier.weight(1f))
+            GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onOpenContacts) {
+                SfIcon("person.crop.circle", contentDescription = "Choose contact", size = 20.dp, tint = colors.content)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(colors.container.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = entered,
+                onValueChange = {},
+                readOnly = true,
+                singleLine = true,
+                textStyle = IosTypography.title2.copy(color = colors.content, textAlign = TextAlign.Center),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(DialGreen),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+        ) {
+            listOf(
+                Triple("doc.on.doc", "Copy", onCopy),
+                Triple("scissors", "Cut", onCut),
+                Triple("doc.on.clipboard", "Paste", onPaste),
+            ).forEach { (symbol, label, action) ->
+                GlassSurface(
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    emphasis = GlassEmphasis.Regular,
+                    onClick = action,
+                ) {
+                    SfIcon(symbol, contentDescription = label, size = 20.dp, tint = colors.content)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#").chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                row.forEach { digit ->
+                    DtmfKey(
+                        digit = digit,
+                        onPress = { onDigitPress(digit[0]) },
+                        onRelease = onDigitRelease,
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (addCallMode) {
+                Box(Modifier.align(Alignment.CenterStart)) {
+                    GlassSurface(
+                        modifier = Modifier.size(64.dp),
+                        shape = CircleShape,
+                        emphasis = GlassEmphasis.Prominent,
+                        onClick = onCall,
+                    ) {
+                        SfIcon("phone.fill", contentDescription = "Call", size = 28.dp, tint = Color.White)
+                    }
+                }
+            } else {
+                Spacer(Modifier.size(54.dp))
+            }
+            EndCallPill(
+                width = 76.dp,
+                height = 76.dp,
+                iconSize = 32.dp,
+                label = "End call",
+                onClick = onEndCall,
+            )
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                GlassSurface(modifier = Modifier.size(54.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onBackspace) {
+                    SfIcon("delete.left", contentDescription = "Backspace", size = 24.dp, tint = colors.content)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddCallContactPicker(onClose: () -> Unit, onPick: (String) -> Unit) {
+    val context = LocalContext.current
+    val colors = LocalGlassColors.current
+    var query by remember { mutableStateOf("") }
+    val directory by NumberDirectory.get(context).snapshot.collectAsState()
+    val contacts = directory.contacts
+    val filtered = contacts.filter { c ->
+        query.isBlank() || c.name.contains(query, true) || c.numbers.any { it.contains(query, true) }
+    }
+
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+        // Generous top padding keeps the page header clear of the status bar and
+        // the call controls it replaces.
+        Spacer(Modifier.height(40.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlassSurface(modifier = Modifier.size(40.dp), shape = CircleShape, emphasis = GlassEmphasis.Regular, onClick = onClose) {
+                SfIcon("xmark", contentDescription = "Cancel add call", size = 18.dp, tint = colors.content)
+            }
+            Spacer(Modifier.width(10.dp))
+            DialText("Add call", style = IosTypography.headline, color = colors.content)
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.container.copy(alpha = 0.32f))
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SfIcon("magnifyingglass", contentDescription = null, size = 18.dp, tint = colors.secondaryContent)
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                textStyle = IosTypography.body.copy(color = colors.content),
+                cursorBrush = SolidColor(DialGreen),
+                modifier = Modifier.weight(1f),
+                decorationBox = { inner ->
+                    if (query.isBlank()) DialText("Search contacts", style = IosTypography.body, color = colors.tertiaryContent)
+                    inner()
+                },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.weight(1f)) {
+            items(filtered, key = { it.id }) { contact ->
+                contact.numbers.forEach { number ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(number) }
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(colors.container),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DialText(avatarLetter(contact.name, number), style = IosTypography.body, color = colors.secondaryContent)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            DialText(contact.name, style = IosTypography.body, color = colors.content)
+                            DialText(number, style = IosTypography.footnote, color = colors.secondaryContent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Translucent red/green tint so Glasmio's own glass press effect stays visible. */
+private const val CallGlassTint = 0.78f
+
+private fun morphSpec(mode: com.hk.dial.ui.scale.GpuMode): AnimationSpec<Float> = when {
+    mode.minimalAnimations -> tween(0)
+    mode.shortTransitions -> tween(140, easing = FastOutSlowInEasing)
+    else -> spring(dampingRatio = 0.84f, stiffness = 320f)
+}
+
+@Composable
+private fun AnswerButton(
+    progress: Float,
+    spread: Dp,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val alpha = (1f - progress).coerceIn(0f, 1f)
+    if (alpha > 0.001f) {
+        GlassSurface(
+            modifier = modifier
+                .offset { IntOffset((spread * (1f - progress)).roundToPx(), 0) }
+                .size(76.dp)
+                .graphicsLayer {
+                    val s = 1f - 0.35f * progress
+                    scaleX = s
+                    scaleY = s
+                    this.alpha = alpha
+                },
+            shape = CircleShape,
+            emphasis = GlassEmphasis.Prominent,
+            navigationSurfaceColor = DialGreen,
+            navigationSurfaceAlphaMultiplier = CallGlassTint,
+            enabled = enabled && progress < 0.4f,
+            onClick = onClick,
+        ) {
+            SfIcon("phone.fill", contentDescription = "Answer", size = 32.dp, tint = Color.White)
+        }
+    }
+}
+
+/** The one persistent decline / end composable: red-tinted Glasmio glass pill. */
+@Composable
+private fun EndCallPill(
+    modifier: Modifier = Modifier,
+    width: Dp = 128.dp,
+    height: Dp = 63.dp,
+    iconSize: Dp = 28.dp,
+    label: String = "End call",
+    onClick: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    GlassSurface(
+        modifier = modifier.size(width, height),
+        shape = RoundedCornerShape(999.dp),
+        emphasis = GlassEmphasis.Prominent,
+        navigationSurfaceColor = colors.destructive,
+        navigationSurfaceAlphaMultiplier = CallGlassTint,
+        onClick = onClick,
+    ) {
+        SfIcon("phone.down.fill", contentDescription = label, size = iconSize, tint = Color.White)
+    }
+}
+
+@Composable
+private fun SimPicker(
+    accounts: List<PhoneAccountHandle>,
+    onSelect: (PhoneAccountHandle) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalGlassColors.current
+    val telecom = remember { context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassSurface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            shape = RoundedCornerShape(22.dp),
+            emphasis = GlassEmphasis.Regular,
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                DialText("Choose a SIM", style = IosTypography.headline, color = colors.content)
+                Spacer(Modifier.height(8.dp))
+                if (accounts.isEmpty()) {
+                    DialText(
+                        "No call-capable SIM found.",
+                        style = IosTypography.subheadline,
+                        color = colors.secondaryContent,
+                    )
+                }
+                accounts.forEach { handle ->
+                    val label = runCatching { telecom?.getPhoneAccount(handle)?.label?.toString() }
+                        .getOrNull()?.takeIf { it.isNotBlank() } ?: handle.id
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onSelect(handle) }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SfIcon("simcard", contentDescription = null, size = 20.dp, tint = colors.content)
+                        Spacer(Modifier.width(12.dp))
+                        DialText(label, style = IosTypography.body, color = colors.content)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                DialText(
+                    "Cancel",
+                    style = IosTypography.body,
+                    color = colors.secondaryContent,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onCancel).padding(vertical = 8.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DtmfKey(digit: String, onPress: () -> Unit, onRelease: () -> Unit) {
+    val colors = LocalGlassColors.current
+    GlassSurface(
+        modifier = Modifier
+            .size(54.dp)
+            .pointerInput(digit) {
+                detectTapGestures(
+                    onPress = {
+                        onPress()
+                        tryAwaitRelease()
+                        onRelease()
+                    },
+                )
+            },
+        shape = CircleShape,
+        emphasis = GlassEmphasis.Regular,
+    ) {
+        DialText(digit, style = IosTypography.title2, color = colors.content)
+    }
+}
+
+@Composable
+private fun OnHoldBar(
+    call: TelecomCall,
+    nowMillis: Long,
+    modifier: Modifier = Modifier,
+    onSwap: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    val title = call.name?.takeIf { it.isNotBlank() } ?: call.number.ifBlank { "Ongoing call" }
+    val seconds = call.connectedAt?.let { ((nowMillis - it) / 1000).toInt().coerceAtLeast(0) }
+    Row(
+        modifier
+            .padding(horizontal = 24.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.container.copy(alpha = 0.35f))
+            .clickable(onClick = onSwap)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SfIcon("pause.fill", contentDescription = null, size = 14.dp, tint = colors.secondaryContent)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            DialText(
+                title,
+                style = IosTypography.footnote,
+                color = colors.content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            DialText(
+                text = buildString {
+                    append(when (call.state) {
+                        Call.STATE_HOLDING -> "On hold"
+                        Call.STATE_RINGING -> "Incoming"
+                        else -> "Ongoing"
+                    })
+                    if (seconds != null) append(" · ${formatElapsed(seconds)}")
+                },
+                style = IosTypography.caption2,
+                color = colors.secondaryContent,
+            )
+        }
+        DialText("Swap", style = IosTypography.caption1, color = DialGreen)
+    }
+}
+
+/** Two-column participant grid that smoothly expands/collapses beneath the title. */
+@Composable
+private fun ConferenceParticipants(
+    participants: List<TelecomCall>,
+    expanded: Boolean,
+    nowMillis: Long,
+) {
+    val mode = PerfMode.effective
+    val duration = when {
+        mode.minimalAnimations -> 0
+        mode.shortTransitions -> 140
+        else -> 300
+    }
+    AnimatedVisibility(
+        visible = expanded,
+        enter = if (mode.minimalAnimations) EnterTransition.None else expandVertically(tween(duration)) + fadeIn(tween(duration)),
+        exit = if (mode.minimalAnimations) ExitTransition.None else shrinkVertically(tween(duration)) + fadeOut(tween(duration)),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            participants.chunked(2).forEach { rowParticipants ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    rowParticipants.forEach { participant ->
+                        ConferenceParticipant(participant, nowMillis, Modifier.weight(1f))
+                    }
+                    if (rowParticipants.size == 1) Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConferenceParticipant(
+    participant: TelecomCall,
+    nowMillis: Long,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalGlassColors.current
+    val title = participant.name?.takeIf { it.isNotBlank() }
+        ?: participant.number.ifBlank { "Unknown" }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.container.copy(alpha = 0.25f))
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(colors.container),
+            contentAlignment = Alignment.Center,
+        ) {
+            DialText(
+                avatarLetter(title, participant.number),
+                style = IosTypography.title2,
+                color = colors.secondaryContent,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        DialText(
+            title,
+            style = IosTypography.body,
+            color = colors.content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (participant.number.isNotBlank()) {
+            DialText(
+                participant.number,
+                style = IosTypography.caption2,
+                color = colors.secondaryContent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        participant.connectedAt?.let { connectedAt ->
+            DialText(
+                formatElapsed(((nowMillis - connectedAt) / 1000).toInt().coerceAtLeast(0)),
+                style = IosTypography.caption2,
+                color = colors.secondaryContent,
+            )
+        }
+        val canDrop = CallRegistry.canDropFromConference(participant)
+        val canSeparate = CallRegistry.canSeparateFromConference(participant)
+        if (canDrop || canSeparate) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canDrop) {
+                    ConferenceAction("Drop", destructive = true) {
+                        CallRegistry.dropFromConference(participant)
+                    }
+                }
+                if (canSeparate) {
+                    ConferenceAction("Private") {
+                        CallRegistry.separateFromConference(participant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConferenceAction(label: String, destructive: Boolean = false, onClick: () -> Unit) {
+    val colors = LocalGlassColors.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(colors.container.copy(alpha = 0.5f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+    ) {
+        DialText(
+            label,
+            style = IosTypography.caption1,
+            color = if (destructive) colors.destructive else DialGreen,
+        )
+    }
+}
+
+/** Places children centred horizontally, each one's centre at a fraction of the height. */
+@Composable
+private fun PercentLayout(
+    fractions: List<Float>,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val childConstraints = Constraints(
+            minWidth = 0,
+            maxWidth = constraints.maxWidth,
+            minHeight = 0,
+            maxHeight = constraints.maxHeight,
+        )
+        val placeables = measurables.map { it.measure(childConstraints) }
+        val height = if (constraints.maxHeight == Constraints.Infinity) 0 else constraints.maxHeight
+        layout(constraints.maxWidth, height) {
+            placeables.forEachIndexed { index, placeable ->
+                val fraction = fractions.getOrElse(index) { 0f }
+                val x = (constraints.maxWidth - placeable.width) / 2
+                val y = (height * fraction - placeable.height / 2f).roundToInt()
+                placeable.place(x, y)
+            }
+        }
+    }
+}
+
+/**
+ * One persistent call layout for incoming, dialing, ongoing and conference
+ * calls. Button slots never move: the answer morph moves and stretches the
+ * declining glass pill into the exact End pill, while the conference morph
+ * converges the header and on-hold bar into one title with stationary buttons.
+ */
+@Composable
+private fun CallLayout(
+    name: String,
+    number: String,
+    status: String,
+    isWifi: Boolean,
+    hasLargeImage: Boolean,
+    headerLabel: String,
+    showIncomingHeader: Boolean,
+    answerProgress: Float,
+    incomingSlide: Float,
+    conference: Boolean,
+    conferenceProgress: Float,
+    participants: List<TelecomCall>,
+    fallbackParticipants: List<TelecomCall>,
+    conferenceExpanded: Boolean,
+    onToggleConference: () -> Unit,
+    nowMillis: Long,
+    ending: Boolean,
+    backgroundCall: TelecomCall?,
+    onSwapBackground: (TelecomCall) -> Unit,
+    muted: Boolean,
+    recording: Boolean,
+    recordEnabled: Boolean,
+    speakerActive: Boolean,
+    showButtons: Boolean,
+    showControls: Boolean,
+    onMute: () -> Unit,
+    onRecord: () -> Unit,
+    moreExpanded: Boolean,
+    onMoreExpandedChange: (Boolean) -> Unit,
+    moreItems: List<CallMenuAction>,
+    speakerMenuExpanded: Boolean,
+    onSpeakerMenuExpandedChange: (Boolean) -> Unit,
+    audioItems: List<CallMenuAction>,
+    bluetoothAvailable: Boolean,
+    onToggleSpeaker: () -> Unit,
+    onDialPad: () -> Unit,
+    onEndOrDecline: () -> Unit,
+    onAnswer: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    val a = answerProgress.coerceIn(0f, 1f)
+    val c = conferenceProgress.coerceIn(0f, 1f)
+    val invertedA = 1f - a
+    val invertedC = 1f - c
+    val spread = 74.dp
+    val morphAlpha = a * invertedC
+    val slide = incomingSlide.coerceIn(0f, 1f)
+    val visibleParticipants = participants.ifEmpty { fallbackParticipants }
+
+    PercentLayout(
+        fractions = listOf(0.16f, 0.21f, 0.27f, 0.42f, 0.67f, 0.81f),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // Slot 0: incoming header and ongoing / conference title crossfade.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (showIncomingHeader && invertedA > 0.001f) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(top = 18.dp, start = 24.dp, end = 24.dp)
+                        .alpha(invertedA * slide)
+                        .graphicsLayer { translationY = (36.dp * -a + 60.dp * (1f - slide)).toPx() },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    DialText(
+                        text = headerLabel,
+                        style = IosTypography.title3,
+                        color = colors.content,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (!hasLargeImage) {
+                        Spacer(Modifier.height(20.dp))
+                        Box(
+                            Modifier.size(96.dp).clip(CircleShape).background(colors.container),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DialText(
+                                text = avatarLetter(name, number),
+                                style = IosTypography.largeTitle,
+                                color = colors.secondaryContent,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    DialText(
+                        text = name.ifBlank { "Unknown" },
+                        style = IosTypography.largeTitle,
+                        color = colors.content,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (number.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        DialText(text = number, style = IosTypography.subheadline, color = colors.secondaryContent)
+                    }
+                }
+            }
+            if (a > 0.001f) {
+                Box(
+                    Modifier
+                        .alpha(a)
+                        .graphicsLayer { translationY = invertedA * 36.dp.toPx() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.graphicsLayer {
+                            alpha = invertedC
+                            translationY = c * 28.dp.toPx()
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ShrinkToFitName(name, Modifier.fillMaxWidth().padding(horizontal = 28.dp))
+                    }
+                    if (c > 0.001f) {
+                        Box(
+                            Modifier
+                                .alpha(c)
+                                .graphicsLayer { translationY = -invertedC * 28.dp.toPx() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ConferenceTitle(
+                                expanded = conferenceExpanded,
+                                enabled = c > 0.5f && conference,
+                                onToggle = onToggleConference,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Slots 1 & 2: caller number and timer; the current header travels down
+        // toward the centre as the conference title forms above.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .alpha(morphAlpha)
+                .graphicsLayer { translationY = c * 34.dp.toPx() },
+            contentAlignment = Alignment.Center,
+        ) {
+            DialText(
+                text = number.ifBlank { "Unknown number" },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                style = IosTypography.body,
+                fontSize = 18.sp,
+                color = colors.secondaryContent,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier
+                    .alpha(morphAlpha)
+                    .graphicsLayer { translationY = c * 34.dp.toPx() },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isWifi) {
+                    VowifiBadge()
+                    Spacer(Modifier.width(8.dp))
+                }
+                DialText(
+                    text = status,
+                    style = IosTypography.title3,
+                    fontSize = 22.sp,
+                    color = colors.content,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            if (a * c > 0.001f) {
+                DialText(
+                    text = status,
+                    modifier = Modifier
+                        .alpha(a * c)
+                        .graphicsLayer { translationY = -invertedC * 34.dp.toPx() },
+                    style = IosTypography.title3,
+                    fontSize = 22.sp,
+                    color = colors.content,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        // Slot 3: on-hold bar rises to meet the header on merge; conference
+        // participants expand into two columns below the title.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            if (backgroundCall != null && morphAlpha > 0.001f) {
+                OnHoldBar(
+                    call = backgroundCall,
+                    nowMillis = nowMillis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp)
+                        .alpha(morphAlpha)
+                        .graphicsLayer { translationY = -c * 84.dp.toPx() },
+                    onSwap = { onSwapBackground(backgroundCall) },
+                )
+            }
+            if (visibleParticipants.isNotEmpty() && c > 0.001f) {
+                Box(
+                    Modifier
+                        .alpha(c)
+                        .graphicsLayer { translationY = invertedC * 18.dp.toPx() },
+                ) {
+                    ConferenceParticipants(
+                        participants = visibleParticipants,
+                        expanded = conferenceExpanded && c > 0.5f,
+                        nowMillis = nowMillis,
+                    )
+                }
+            }
+        }
+
+        // Slot 4: secondary controls. Visible during incoming ring too so the
+        // user can mute / use more before attending; they never move.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .alpha(if (showButtons && showControls) 1f else 0f),
+        ) {
+            if (showButtons && showControls) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 30.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    OngoingCallButton("mic.slash.fill", "Mute", active = muted, enabled = showControls, onClick = onMute)
+                    OngoingCallButton(
+                        "record.circle",
+                        "Record",
+                        active = recording,
+                        enabled = recordEnabled,
+                        onClick = onRecord,
+                    )
+                    CallMenu(
+                        expanded = moreExpanded,
+                        onExpandedChange = onMoreExpandedChange,
+                        items = moreItems,
+                        enabled = showControls,
+                        symbol = "ellipsis",
+                        label = "More",
+                    )
+                }
+            } else {
+                Spacer(Modifier)
+            }
+        }
+
+        // Slot 5: end/answer morph is always visible. Speaker/dial-pad stay
+        // answer-only to avoid overlapping the incoming answer/decline buttons.
+        Box(Modifier.fillMaxWidth().height(70.dp)) {
+            if (showButtons && showControls) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 30.dp)
+                        .alpha(a),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    if (bluetoothAvailable && audioItems.isNotEmpty()) {
+                        CallMenu(
+                            expanded = speakerMenuExpanded,
+                            onExpandedChange = onSpeakerMenuExpandedChange,
+                            items = audioItems,
+                            enabled = a > 0.5f,
+                            active = speakerActive,
+                            symbol = "speaker.wave.2.fill",
+                            label = "Speaker",
+                        )
+                    } else {
+                        OngoingCallButton(
+                            "speaker.wave.2.fill",
+                            "Speaker",
+                            active = speakerActive,
+                            enabled = a > 0.5f,
+                            onClick = onToggleSpeaker,
+                        )
+                    }
+                    Spacer(Modifier.size(128.dp, 63.dp))
+                    OngoingCallButton(
+                        "circle.grid.3x3.fill",
+                        "Dial pad",
+                        enabled = a > 0.5f,
+                        onClick = onDialPad,
+                    )
+                }
+            }
+            if (invertedA > 0.001f) {
+                AnswerButton(
+                    progress = a,
+                    spread = spread,
+                    modifier = Modifier.align(Alignment.Center),
+                    enabled = !ending,
+                    onClick = onAnswer,
+                )
+            }
+            EndCallPill(
+                // Layout offset, not a draw translation: the pill's tap area is
+                // exactly where it is drawn in every animation frame.
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset { IntOffset(-(spread * invertedA).roundToPx(), 0) },
+                width = lerp(76.dp, 128.dp, a),
+                height = lerp(76.dp, 63.dp, a),
+                iconSize = lerp(32.dp, 28.dp, a),
+                onClick = onEndOrDecline,
+            )
+        }
+    }
+}
+
+/** One row of a call-screen menu. [checked] non-null shows the selection checkmark. */
+private data class CallMenuAction(
+    val label: String,
+    val symbol: String,
+    val checked: Boolean? = null,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
+)
+
+/**
+ * The same GlasmioMenu used in Recents, anchored to its own button. The button
+ * sits near the bottom of the call screen, so the menu opens upward.
+ */
+@Composable
+private fun CallMenu(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    items: List<CallMenuAction>,
+    enabled: Boolean,
+    symbol: String,
+    label: String,
+    active: Boolean = false,
+) {
+    GlasmioMenu(
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        itemCount = items.size,
+        anchor = { open ->
+            OngoingCallButton(
+                symbol,
+                label,
+                active = active,
+                enabled = enabled,
+                onClick = open,
+            )
+        },
+    ) { _, close ->
+        items.forEach { item ->
+            GlasmioMenuItem(
+                title = item.label,
+                onClick = {
+                    close()
+                    item.onClick()
+                },
+                systemName = item.symbol,
+                checked = item.checked,
+                enabled = item.enabled,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConferenceTitle(expanded: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+    val colors = LocalGlassColors.current
+    Row(
+        modifier = Modifier.clickable(enabled = enabled, onClick = onToggle),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DialText(
+            text = "Conference call",
+            style = IosTypography.largeTitle,
+            fontSize = 38.sp,
+            color = colors.content,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.width(8.dp))
+        SfIcon(
+            if (expanded) "chevron.up" else "chevron.down",
+            contentDescription = if (expanded) "Collapse conference" else "Expand conference",
+            size = 18.dp,
+            tint = colors.secondaryContent,
+        )
+    }
+}
+
+/** One line, bold, shrinking from 38sp until it fits. */
+@Composable
+private fun ShrinkToFitName(name: String, modifier: Modifier = Modifier) {
+    val colors = LocalGlassColors.current
+    var fontSize by remember(name) { mutableStateOf(38.sp) }
+    BasicText(
+        text = name.ifBlank { "Unknown" },
+        modifier = modifier,
+        style = IosTypography.largeTitle.copy(
+            color = colors.content,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSize,
+            textAlign = TextAlign.Center,
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Visible,
+        onTextLayout = { result ->
+            if (result.didOverflowWidth && fontSize.value > 20f) {
+                fontSize = (fontSize.value - 2f).coerceAtLeast(20f).sp
+            }
+        },
+    )
+}
+
+@Composable
+private fun VowifiBadge() {
+    val colors = LocalGlassColors.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color.White.copy(alpha = 0.14f))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        DialText("VoWiFi", style = IosTypography.caption2, fontSize = 10.sp, color = colors.secondaryContent)
+    }
+}
+
+@Composable
+private fun OngoingCallButton(
+    symbol: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = LocalGlassColors.current
+    Column(
+        modifier = modifier.width(72.dp).alpha(if (enabled) 1f else 0.4f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        GlassSurface(
+            modifier = Modifier.size(70.dp),
+            shape = CircleShape,
+            emphasis = if (active) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+            enabled = enabled,
+            onClick = onClick,
+        ) {
+            SfIcon(symbol, contentDescription = label, size = 26.dp, tint = Color.White)
+        }
+        Spacer(Modifier.height(8.dp))
+        DialText(
+            text = label,
+            modifier = Modifier.fillMaxWidth(),
+            fontSize = 14.sp,
+            color = colors.secondaryContent,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Ongoing/incoming background: a custom wallpaper stays sharp; otherwise the
+ * contact photo is heavily blurred, or a seeded blurred texture is generated.
+ */
+@Composable
+private fun CallBackground(
+    wallpaper: ImageBitmap?,
+    photo: ImageBitmap?,
+    number: String,
+    modifier: Modifier = Modifier,
+) {
+    val mode = PerfMode.effective
+    Box(modifier.background(Color.Black)) {
+        when {
+            wallpaper != null -> {
+                Image(
+                    bitmap = wallpaper,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Only a light gradient for text/button readability; no blur or texture.
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.28f),
+                            0.3f to Color.Transparent,
+                            0.65f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.38f),
+                        )
+                    )
+                )
+            }
+            photo != null && photo.width >= 512 -> {
+                if (mode.preRenderedBackground) {
+                    // Minimum: no live blur, just an opaque surface.
+                    Box(Modifier.fillMaxSize().background(Color(0xFF121214)))
+                } else {
+                    Image(
+                        bitmap = photo,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().blur(if (mode.shortTransitions) 45.dp else 60.dp),
+                    )
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
+                }
+            }
+            else -> {
+                val texture by rememberGeneratedCallTexture(number)
+                val loadedTexture = texture
+                if (loadedTexture != null) {
+                    Image(
+                        bitmap = loadedTexture,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val callTextureCache = LruCache<String, ImageBitmap>(6)
+
+@Composable
+private fun rememberGeneratedCallTexture(number: String): androidx.compose.runtime.State<ImageBitmap?> {
+    val key = number.ifBlank { "unknown" }
+    return produceState(initialValue = callTextureCache.get(key), key1 = key) {
+        if (value == null) {
+            value = withContext(Dispatchers.Default) {
+                generateCallTexture(key).also { callTextureCache.put(key, it) }
+            }
+        }
+    }
+}
+
+/** 5-7 soft colour blobs, heavily blurred, faint grain and a 35% black overlay. */
+private fun generateCallTexture(
+    seed: String,
+    width: Int = 540,
+    height: Int = 1170,
+): ImageBitmap {
+    val random = Random(seed.hashCode().toLong())
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawColor(android.graphics.Color.rgb(16, 16, 18))
+    val palette = intArrayOf(
+        android.graphics.Color.rgb(40, 40, 44),   // dark charcoal
+        android.graphics.Color.rgb(24, 34, 52),   // navy
+        android.graphics.Color.rgb(50, 38, 30),   // brown
+        android.graphics.Color.rgb(46, 30, 40),   // muted plum
+    )
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = BlurMaskFilter(width * 0.18f, BlurMaskFilter.Blur.NORMAL)
+    }
+    repeat(5 + random.nextInt(3)) {
+        paint.color = palette[random.nextInt(palette.size)]
+        paint.alpha = 170 + random.nextInt(70)
+        canvas.drawCircle(
+            random.nextFloat() * width,
+            random.nextFloat() * height,
+            width * (0.22f + random.nextFloat() * 0.28f),
+            paint,
+        )
+    }
+    val grain = Paint().apply {
+        color = android.graphics.Color.WHITE
+        alpha = 10
+    }
+    repeat(width * height / 1200) {
+        canvas.drawPoint(random.nextFloat() * width, random.nextFloat() * height, grain)
+    }
+    canvas.drawColor(android.graphics.Color.argb((255 * 0.35f).toInt(), 0, 0, 0))
+    return bitmap.asImageBitmap()
+}
+
+private const val MIN_DTMF_MILLIS = 130L
+
+private fun formatElapsed(seconds: Int): String {
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    val s = seconds % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
