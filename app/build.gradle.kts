@@ -20,16 +20,10 @@ android {
         applicationId = "com.hk.dial"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.5.0"
-    }
-
-    signingConfigs {
-        create("release") {
-            storeFile = file("/data/data/ai.antigem/files/home/projects/dial-signing/release.jks")
-            storePassword = "dialrelease"
-            keyAlias = "dial"
-            keyPassword = "dialrelease"
+        versionCode = 5
+        versionName = "1.5.1"
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
     }
 
@@ -37,7 +31,6 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -1,78 +1,68 @@
-# Dialer Architecture (Glasmio-first)
+# Dial Architecture
 
-Status: proposal / decision record. No code changes implied until decided.
+Dial is a Kotlin + Jetpack Compose Android dialer (`com.hk.dial`, minSdk 31). It uses Glasmio for glass UI components and local Android providers/Telecom APIs for dialer behavior.
 
-## 1. Dependency rule
-- Use **local Glasmio source** (`../Glasmio`) as the UI/component source of truth, not Maven `glasmio-ui:0.1.7`.
-- App modules depend on Glasmio modules (`glasmio-core`, `glasmio-glass`, `glasmio-ui`, `glasmio-scaffold`, `glasmio-icons`) via Gradle `includeBuild` or project includes (decision needed).
-- Reason: required icons/controls/navigation patterns may need enum/source alignment and sample-parity; Maven artifact limits extension.
+## Modules / source layout
 
-## 2. UI rules
-- Glasmio components first. No hand-built component when Glasmio has one.
-- No Material (`material3`/material icons). Text uses Glasmio typography (`IosTypography`) + `BasicText` wrapper only if no Glasmio text component fits.
-- Icons are `SfIcon` string names from Glasmio sfcompose catalog; where a Glasmio API requires `SfSymbol` enum, extend enum in local Glasmio source.
-- Glass only per Amendment A (+ selection bar = tab bar). Info (i) is plain.
+- Single app module: `:app`
+- Local Glasmio build included from `../Glasmio` (icons substituted locally for custom SF symbol needs).
+- Main code: `app/src/main/java/com/hk/dial/`
 
-## 3. Screen/component map (proposal)
+## Layers
 
-### Root shell
-- **Use:** `GlasmioBackdropHost`, `rememberLayerBackdrop`/`layerBackdrop`, `GlasmioNavigationBar` (or `GlasmioNavigationBarWithTrailingItem` only if needed), `GlasmioTabItem`.
-- **State:** root = Keypad. Back stack: detail/settings/search -> tab; non-keypad tab -> Keypad; Keypad -> exit.
-- **Avoid:** custom `GlassPillBar` once nav enum/icons are solved.
+### UI (`ui/*`)
 
-### Bottom navigation (4 tabs)
-- **Use:** `GlasmioNavigationBar` + `GlasmioTabItem`.
-- **Tabs:** Favourites=`star`/`star.fill`, Recents=`clock`/`clock.fill`, Contacts=`person.2`/`person.2.fill`, Keypad=`circle.grid.3x3`/`circle.grid.3x3.fill`.
-- **Needed:** extend local `SfSymbol` enum for missing symbols (person.2, circle.grid.3x3, etc.) mapped to sfcompose names.
-- **Selection mode:** swap nav bar with selection action bar (same glass pill style/component). Decision needed: use Glasmio nav for tab bar and a Glasmio-styled action row for selection bar.
+Compose screens and UI state. UI reads data through `data/*` repositories/stores and triggers actions via ViewModels/helpers.
 
-### Keypad
-- **Use:** `GlasmioBackdropProvider`/backdrop from shell, `GlassSurface` for round keys (allowed), `GlasmioButton`/`GlasmioIconButton` only where glass is allowed, `IosTypography` for number/letters.
-- **Number display:** plain `BasicText`/`DialText` in reserved box (no text field, no border/caret).
-- **Suggestions:** plain solid container; rows built with Glasmio row/list primitives (`GlasmioListRow`/`GlasmioListRowText` style) where it fits, or minimal plain rows if list component is too heavy.
-- **Call button:** solid green circle (not glass) per spec.
-- **Backspace/add contact:** plain icon / glass round button as allowed.
+- `ui/RootShell.kt` / `ui/RootBottomControls.kt` — root tab shell, selection bar, settings/detail/call overlays.
+- `ui/keypad` — keypad, T9 suggestions, dial actions.
+- `ui/calls` — recents list, call grouping, recordings.
+- `ui/contacts` — contacts list/search/selection.
+- `ui/detail` — contact detail/edit screens.
+- `ui/favourites` — favourites.
+- `ui/settings` — settings sections/dialogs/tools/about/updates.
+- `ui/call` — in-call screen (split into layout/actions/panels/menus/overlays/recording/dtmf/conference/transition/background/support files).
+- `ui/components` — reusable UI components.
+- `ui/scale` — UI/perf scaling.
 
-### Recents
-- **Use:** `GlasmioPinnedListPage` (or Glasmio scaffold pattern from samples), `GlasmioSegmentedControl` for All/Missed, `GlasmioMenu`/`GlasmioMenuItem`, `GlasmioListRow`-style rows or Glasmio list components, `GlasmioAlertDialog` destructive confirm.
-- **Info (i):** plain clickable `SfIcon` ("info.circle"), no glass circle.
-- **Selection:** small separate action buttons (Glasmio small buttons / icon controls) with destructive style for delete.
+### Data (`data/*`)
 
-### Contacts
-- **Use:** `GlasmioPinnedListPage`, `GlasmioSearchBar`, list rows with avatar + `GlasmioListRowText`/text, A–Z scroller (decision: Glasmio has no dedicated A–Z component; may be small custom overlay).
-- **Search:** GlasmioSearchBar only.
+Android/provider access and app-facing state.
 
-### Favourites
-- **Use:** `GlasmioPinnedListPage`, `GlasmioContentUnavailableView` empty state, list rows, plain info icon.
+- `data/calllog` — call log reads/refresh/missed-new state.
+- `data/contacts` — contacts repository/cache/sync, contact writer, accounts, wallpapers, trash.
+- `data/directory` — number-to-identity lookup for UI.
+- `data/recordings` — recording metadata/storage.
+- `data/blocking` — blocked numbers.
+- `data/update` — GitHub release/update checks.
+- `data/logs` — crash/log helpers.
 
-### Contact detail
-- **Use:** glass round action buttons (`GlasmioIconButton`/`GlassSurface`) for Call/Message/Video per allowlist; glass info cards if allowlist kept; `GlasmioListRow` for detail rows.
-- **Info controls:** plain where not allowed.
+### Telecom (`telecom/*`)
 
-### Settings
-- **Use:** `GlasmioGroupedList`/`GlasmioListRow` (solid grouped rows), `GlasmioSwitch` (glass-allowed control), glass chevron/back controls per allowlist.
-- **No Material.**
+Telecom integration and live call state.
 
-### Permissions
-- **Use:** `GlasmioGroupedList`, `GlasmioListRow`, `GlasmioButton` primary.
+- `DialInCallService` — InCallService bridge.
+- `CallRegistry` / `CallRegistryActions` — live call snapshots, actions, conference/merge/swap/end logic.
+- `CallNotifications` / `CallNotificationBuilders` / `CallNotificationMissed` — ongoing/incoming/missed notifications.
+- `IncomingCallOverlay` / `IncomingCallActionReceiver` / `MissedCallNotificationReceiver` — incoming call UI actions and missed-call ownership.
 
-### Notifications
-- **Target:** Glasmio in-app notification/banner if available. Current local 0.1.7 source: no obvious banner component found; need confirmation/alternative.
+### Shared helpers
 
-## 4. Data/behavior (unchanged)
-- Call log/contacts repositories, ContentObserver, permissions, TelecomManager calls, T9 index.
+- `util/*` — phone matching/formatting, date/time formatting, contact intents, avatar/color helpers.
+- `search/*` — contact search/T9 matching.
+- `permissions/*` — permission checks/requests.
 
-## 5. Open decisions (need user)
-1. Switch dial app to local Glasmio source via `includeBuild("../Glasmio")` (recommended) or copy modules?
-2. Extend `SfSymbol` enum in local Glasmio for missing tab icons?
-3. Bottom nav: use `GlasmioNavigationBar` even if we must extend enum; OK?
-4. Info (i) button: plain `SfIcon` + click target (no GlassSurface) — confirm.
-5. Contact detail info cards: Amendment A allowed glass; keep glass or make plain?
-6. A–Z scroller: Glasmio has no component; small custom overlay acceptable?
-7. Missed-call banner: no Glasmio banner found; use which fallback (or build minimal in-app banner)?
-8. Keypad layout: follow which Glasmio sample pattern (search/top-bar/list style) for number+suggestions?
+## Key behaviors
 
-## 6. Status / next (handoff)
-- Implemented: local `glasmio-icons` includeBuild for missing SfSymbol enum entries; GlasmioNavigationBar in use; selection back hook; settings uses GlasmioMenu.
-- Regressions to fix next: keypad layout (split into top input+suggestions / bottom dialpad zones), contacts visual (restore GlasmioGroupedList per section while keeping lazy/perf), selection cancel row animation, keypad/nav refraction tuning.
-- See `docs/HANDOFF.md` for the fresh-session checklist.
+- **Default dialer role** is required for full in-call/Telecom behavior.
+- **In-call UI** is driven by `CallRegistry` snapshots (not by UI-local call state).
+- **Call log badge** counts NEW missed calls and is marked read only when Recents is visible in foreground.
+- **Missed notifications** are owned by Dial (receiver for `SHOW_MISSED_CALLS_NOTIFICATION`); Dial posts its own missed notifications.
+- **Contacts** are read/written through contacts repositories/writer; UI does not query providers directly.
+- **Large screens** are split into focused files with the same package and stable screen entry names.
+
+## Build notes
+
+- Gradle Kotlin DSL, AGP/Kotlin/Compose as configured in `build.gradle.kts`.
+- Release build is R8/minify+shrink enabled.
+- Local verification is typically `:app:compileDebugKotlin`; release builds use `:app:assembleRelease`.

@@ -44,3 +44,4 @@ This update is mostly about the call experience: one clean in-call layout, real 
 - The on-hold bar no longer keeps a “Swap” action after a waiting call ends unanswered.
 - Ending a conference now also disconnects calls that were part of it after they were detached, without touching unrelated held calls.
 - Answer/decline/hang up from the notification or banner no longer disappear silently when the action fails.
+- The APK now includes both 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) ARM libraries, so it installs on 32-bit Android phones instead of showing "app not compatible".

@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.5.1 (2026-12-25)
+
+Bug fixes and performance improvements.
+
+### Fixes
+
+- **Outgoing calls** - mute, speaker, keypad and more controls now show while an outgoing call is dialing or connecting (incoming calls still show only Answer and Decline).
+- **Missed-call badge** - the Recents badge counts only new missed calls (not rejected calls) and clears only when Recents is actually visible in the foreground.
+- **Missed-call notifications** - Dial now owns missed-call notifications to avoid duplicate system notifications.
+- **End call** - pressing End is tied to the specific call, so ending one call doesn't lock the screen for a different call. The screen stays until that call disconnects.
+
+### Performance
+
+- **Contacts and Recents** - tab opening and scrolling are smoother by rendering each row as its own lazy item and caching grouped results off the main thread.
+
+### Notes
+
+- No behavior/visual changes intended beyond the fixes above.
+- Release APK is currently ~6.4 MB and includes both `armeabi-v7a` and `arm64-v8a` native libraries.
+
 ## v1.5.0 (2026-12-23)
 
 In-call overhaul, conference calling, contact accounts, and Trash.
@@ -33,7 +53,7 @@ In-call overhaul, conference calling, contact accounts, and Trash.
 
 - Uses Glasmio for glass UI components.
 - Trash and the daily purge use WorkManager; the whole contact is saved in app-private storage before it is deleted.
-- Release APK is currently ~6 MB with trimmed symbol assets.
+- Release APK is currently ~6.4 MB with trimmed symbol assets, and includes both `armeabi-v7a` and `arm64-v8a` native libraries.
 - Call recording behavior depends on device/ROM/Android restrictions.
 
 ## v1.0.0 (2026-12-22)
@@ -58,5 +78,4 @@ Fresh first public release.
 
 - Uses Glasmio for glass UI components.
 - Uses Glasmio's built-in SF Symbol asset packager (`glasmio.sfcompose.sourceRoots`) to keep only used symbols.
-- Release APK is currently ~6 MB with trimmed symbol assets.
 - Call recording behavior depends on device/ROM/Android restrictions.
