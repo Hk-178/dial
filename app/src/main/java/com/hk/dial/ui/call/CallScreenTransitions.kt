@@ -30,9 +30,9 @@ internal class CallTransitionState(
 ) {
     // 0 = incoming two-button layout, 1 = merged End pill / ongoing layout.
     var answerCommitted by mutableStateOf(initiallyAnswered)
-    // Set while a decline/end is in flight, so a fast second tap can neither
-    // answer a call being rejected nor end one being answered.
-    var ending by mutableStateOf(false)
+    // Set while a decline/end is in flight for a specific call, so a fast
+    // second tap can neither answer a call being rejected nor end one being answered.
+    var endingCallId by mutableStateOf<Long?>(null)
     // 0 = normal call header + on-hold bar, 1 = single "Conference call" title.
     var conferenceExpanded by mutableStateOf(false)
     var stableBackgroundNumber by mutableStateOf(initialNumber)
@@ -46,7 +46,7 @@ internal class CallTransitionState(
         gpuMode: GpuMode,
         ringing: Boolean,
     ) {
-        if (answerCommitted || ending || !ringing) return
+        if (answerCommitted || endingCallId == call.id || !ringing) return
         // Commit the answer first; the merge animation only starts once Telecom
         // accepted it, and the two buttons separate again if it did not.
         if (!CallRegistry.answer(call.call)) {
@@ -126,10 +126,10 @@ internal fun rememberCallTransitions(
         }
     }
     // A decline/end that never lands would otherwise leave the buttons dead.
-    LaunchedEffect(state.ending) {
-        if (!state.ending) return@LaunchedEffect
+    LaunchedEffect(state.endingCallId) {
+        val endingId = state.endingCallId ?: return@LaunchedEffect
         delay(3000)
-        state.ending = false
+        if (state.endingCallId == endingId) state.endingCallId = null
     }
     LaunchedEffect(conference) {
         val target = if (conference) 1f else 0f

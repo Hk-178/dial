@@ -267,7 +267,7 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 conferenceExpanded = transitions.conferenceExpanded,
                 onToggleConference = { transitions.conferenceExpanded = !transitions.conferenceExpanded },
                 nowMillis = nowMillis,
-                ending = transitions.ending,
+                ending = transitions.endingCallId == call.id,
                 backgroundCall = transitions.transitionBackgroundCall,
                 onSwapBackground = { other ->
                     if (other.state == Call.STATE_RINGING) CallRegistry.answer(other.call)
@@ -293,8 +293,8 @@ fun CallScreen(call: TelecomCall, onDismiss: () -> Unit) {
                 },
                 onDialPad = { openKeypad(addCall = false) },
                 onEndOrDecline = {
-                    if (!transitions.ending) {
-                        transitions.ending = true
+                    if (transitions.endingCallId != call.id) {
+                        transitions.endingCallId = call.id
                         if (ringing && !transitions.answerCommitted) {
                             CallRegistry.decline(call.call)
                         } else {
